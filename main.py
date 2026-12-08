@@ -1,9 +1,9 @@
-"""FastAPI backend for PS 02: Autonomous Emergency Response & Supply Chain Logistics Swarm."""
+"""FastAPI backend for PS 02 — 100% Real Geospatial APIs, OSRM & ChromaDB."""
 
 from __future__ import annotations
 
-import json
-import os
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict
 
@@ -13,22 +13,137 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import db_chroma
+from live_feeds import fetch_global_disasters, fetch_open_meteo, fetch_overpass_infrastructure
 from swarm_agents import (
-    advance_fleet_tick,
-    append_swarm_log,
-    dispatch_agent,
-    hazard_agent,
-    inventory_agent,
-    routing_agent,
+    dispatch_real_mission,
+    emit_swarm_event,
+    sentinel_evaluate_weather,
+    sentinel_inject_map_hazard,
+    supervisor_sitrep,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-WORLD_FILE = Path("/tmp/world_state.json") if os.getenv("VERCEL") else (BASE_DIR / "world_state.json")
 STATIC_DIR = BASE_DIR / "static"
 if not STATIC_DIR.exists():
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="PS 02: Emergency Logistics Swarm", version="1.0.0")
+PRESET_CITIES: Dict[str, Dict[str, Any]] = {
+    "hyderabad": {"name": "Hyderabad, India", "lat": 17.3850, "lng": 78.4867},
+    "bengaluru": {"name": "Bengaluru, India", "lat": 12.9716, "lng": 77.5946},
+    "mumbai": {"name": "Mumbai, India", "lat": 19.0760, "lng": 72.8777},
+    "chennai": {"name": "Chennai, India", "lat": 13.0827, "lng": 80.2707},
+    "delhi": {"name": "New Delhi, India", "lat": 28.6139, "lng": 77.2090},
+}
+
+# Active runtime state (all infrastructure & memory persisted in ChromaDB)
+RUNTIME: Dict[str, Any] = {
+    "city": PRESET_CITIES["hyderabad"],
+    "weather": {},
+    "global_disasters": [],
+    "local_hazards": [],
+    "vehicles": [],
+    "manifests": [],
+    "reroutes_executed": 0,
+    "people_served": 0,
+    "latest_sitrep": "Initializing live geospatial feeds...",
+}
+
+
+async def initialize_region(city_key: str = "hyderabad", force_overpass: bool = False) -> None:
+    city = PRESET_CITIES.get(city_key.lower(), PRESET_CITIES["hyderabad"])
+    RUNTIME["city"] = city
+    RUNTIME["local_hazards"] = []
+    RUNTIME["vehicles"] = []
+    RUNTIME["manifests"] = []
+    RUNTIME["reroutes_executed"] = 0
+
+    if force_overpass:
+        db_chroma.clear_infrastructure_collections()
+
+    counts = db_chroma.get_collection_counts()
+    if counts["suppliers"] == 0 or counts["shelters"] == 0:
+        suppliers, shelters = await fetch_overpass_infrastructure(city["lat"], city["lng"])
+        db_chroma.upsert_suppliers(suppliers)
+        db_chroma.upsert_shelters(shelters)
+        emit_swarm_event(
+            agent_name="SUPPLY",
+            handoff="OVERPASS -> CHROMADB",
+            event_type="INFRASTRUCTURE_INDEXED",
+            severity="INFO",
+            reasoning=f"Fetched {len(suppliers)} real suppliers & {len(shelters)} real shelters around {city['name']} via Overpass OSM into ChromaDB.",
+        )
+
+    weather_task = fetch_open_meteo(city["lat"], city["lng"])
+    disasters_task = fetch_global_disasters()
+    weather, disasters = await asyncio.gather(weather_task, disasters_task, return_exceptions=True)
+
+    if isinstance(weather, dict):
+        RUNTIME["weather"] = weather
+        await sentinel_evaluate_weather(weather, city["name"])
+
+    if isinstance(disasters, list):
+        RUNTIME["global_disasters"] = disasters
+        for ev in disasters[:5]:
+            db_chroma.upsert_incident(ev)
+
+    # Dispatch 1 initial real OSRM mission if shelters exist
+    shelters = db_chroma.get_all_shelters()
+    if shelters and not RUNTIME["vehicles"]:
+        try:
+            await dispatch_real_mission(
+                RUNTIME,
+                shelter_id=shelters[0]["id"],
+                supply_query="trauma medical kits and emergency supplies",
+                item_type="Medical Kits",
+                quantity=25,
+            )
+        except Exception:
+            pass
+
+    await supervisor_sitrep(RUNTIME, trigger="Region initialized")
+
+
+async def _gps_loop() -> None:
+    while True:
+        await asyncio.sleep(1.5)
+        for v in RUNTIME["vehicles"]:
+            if v.get("status") not in ("IN_TRANSIT", "REROUTED"):
+                continue
+            coords = v.get("coords") or []
+            if not coords:
+                continue
+            # Advance 2 polyline vertices per tick for smooth road-snapped progress
+            step = max(1, len(coords) // 25)
+            idx = min(len(coords) - 1, int(v.get("step_index", 0)) + step)
+            v["step_index"] = idx
+            v["lat"], v["lng"] = coords[idx][0], coords[idx][1]
+            if idx == len(coords) - 1:
+                v["status"] = "DELIVERED"
+                RUNTIME["people_served"] += 150
+                for m in RUNTIME["manifests"]:
+                    if m["vehicle_id"] == v["id"] and m["status"] != "DELIVERED":
+                        m["status"] = "DELIVERED"
+                emit_swarm_event(
+                    agent_name="DISPATCH",
+                    handoff="DISPATCH -> SUPERVISOR",
+                    event_type="DELIVERY_COMPLETE",
+                    severity="SUCCESS",
+                    reasoning=f"{v['id']} arrived at {v['dest_name']} via OSRM road network and delivered {v['cargo']}.",
+                )
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await initialize_region("hyderabad", force_overpass=False)
+    task = asyncio.create_task(_gps_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(title="PS 02: Real Geospatial Emergency Logistics Swarm", version="3.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,169 +155,22 @@ app.add_middleware(
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-def build_initial_world_state() -> Dict[str, Any]:
-    """Build deterministic regional crisis map, 4 warehouses, 4 camps, road graph, and active convoy."""
-    road_nodes = [
-        {"id": "n-west-wh", "label": "West Water Depot", "lat": 17.432, "lng": 78.415, "kind": "warehouse"},
-        {"id": "n-central-wh", "label": "Central Med Hub", "lat": 17.428, "lng": 78.442, "kind": "warehouse"},
-        {"id": "n-south-wh", "label": "South Ration Depot", "lat": 17.398, "lng": 78.445, "kind": "warehouse"},
-        {"id": "n-north-wh", "label": "North Power Yard", "lat": 17.462, "lng": 78.432, "kind": "warehouse"},
-        {"id": "n-junction-w", "label": "West Ring Junction", "lat": 17.416, "lng": 78.430, "kind": "junction"},
-        {"id": "n-junction-s", "label": "South Bypass Hub", "lat": 17.404, "lng": 78.472, "kind": "junction"},
-        {"id": "n-camp-river", "label": "Riverside Shelter", "lat": 17.426, "lng": 78.476, "kind": "camp"},
-        {"id": "n-camp-east", "label": "Eastside High School", "lat": 17.438, "lng": 78.494, "kind": "camp"},
-        {"id": "n-camp-north", "label": "North Ridge Camp", "lat": 17.456, "lng": 78.478, "kind": "camp"},
-        {"id": "n-camp-stadium", "label": "Stadium Relief Zone", "lat": 17.408, "lng": 78.492, "kind": "camp"},
-    ]
-
-    road_edges = [
-        {"id": "e-west-central", "name": "West-Central Expressway", "from": "n-west-wh", "to": "n-central-wh", "distance_km": 3.1, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-west-junc", "name": "West Ring Road", "from": "n-west-wh", "to": "n-junction-w", "distance_km": 2.6, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-central-junc", "name": "Midtown Connector", "from": "n-central-wh", "to": "n-junction-w", "distance_km": 2.1, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-junc-south", "name": "South Link Blvd", "from": "n-junction-w", "to": "n-south-wh", "distance_km": 2.8, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-south-bypass", "name": "South Elevated Bypass", "from": "n-south-wh", "to": "n-junction-s", "distance_km": 3.2, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-bypass-river", "name": "South River Embankment", "from": "n-junction-s", "to": "n-camp-river", "distance_km": 2.7, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-bypass-stadium", "name": "Stadium Causeway", "from": "n-junction-s", "to": "n-camp-stadium", "distance_km": 2.4, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-bridge-main", "name": "Main River Bridge", "from": "n-central-wh", "to": "n-camp-river", "distance_km": 3.5, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-river-east", "name": "East River Crossing", "from": "n-camp-river", "to": "n-camp-east", "distance_km": 2.4, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-stadium-east", "name": "Outer Ring East", "from": "n-camp-stadium", "to": "n-camp-east", "distance_km": 3.6, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-north-central", "name": "North-Central Arterial", "from": "n-north-wh", "to": "n-central-wh", "distance_km": 4.0, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-north-pass", "name": "North Ridge Highway", "from": "n-north-wh", "to": "n-camp-north", "distance_km": 4.8, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-hill-bypass", "name": "Hilltop Bypass", "from": "n-central-wh", "to": "n-camp-north", "distance_km": 5.1, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-        {"id": "e-east-north", "name": "East-North Corridor", "from": "n-camp-east", "to": "n-camp-north", "distance_km": 2.9, "base_risk": 1.0, "flood_risk": 1.0, "status": "OPEN"},
-    ]
-
-    warehouses = [
-        {
-            "id": "wh-central",
-            "name": "Central Med Hub",
-            "node_id": "n-central-wh",
-            "lat": 17.428,
-            "lng": 78.442,
-            "stock": {"Medical Kits": 240, "Clean Water (L)": 1200, "Food Rations": 350, "Power Generators": 8},
-        },
-        {
-            "id": "wh-west",
-            "name": "West Water Depot",
-            "node_id": "n-west-wh",
-            "lat": 17.432,
-            "lng": 78.415,
-            "stock": {"Medical Kits": 90, "Clean Water (L)": 4500, "Food Rations": 600, "Power Generators": 4},
-        },
-        {
-            "id": "wh-south",
-            "name": "South Ration Depot",
-            "node_id": "n-south-wh",
-            "lat": 17.398,
-            "lng": 78.445,
-            "stock": {"Medical Kits": 110, "Clean Water (L)": 2200, "Food Rations": 1500, "Power Generators": 10},
-        },
-        {
-            "id": "wh-north",
-            "name": "North Power Yard",
-            "node_id": "n-north-wh",
-            "lat": 17.462,
-            "lng": 78.432,
-            "stock": {"Medical Kits": 60, "Clean Water (L)": 900, "Food Rations": 400, "Power Generators": 22},
-        },
-    ]
-
-    camps = [
-        {
-            "id": "camp-river",
-            "name": "Riverside Shelter",
-            "node_id": "n-camp-river",
-            "lat": 17.426,
-            "lng": 78.476,
-            "urgency": "CRITICAL",
-            "deficits": {"Medical Kits": 40, "Clean Water (L)": 500, "Food Rations": 150, "Power Generators": 2},
-        },
-        {
-            "id": "camp-east",
-            "name": "Eastside High School",
-            "node_id": "n-camp-east",
-            "lat": 17.438,
-            "lng": 78.494,
-            "urgency": "HIGH",
-            "deficits": {"Medical Kits": 25, "Clean Water (L)": 800, "Food Rations": 200, "Power Generators": 1},
-        },
-        {
-            "id": "camp-north",
-            "name": "North Ridge Camp",
-            "node_id": "n-camp-north",
-            "lat": 17.456,
-            "lng": 78.478,
-            "urgency": "HIGH",
-            "deficits": {"Medical Kits": 15, "Clean Water (L)": 300, "Food Rations": 120, "Power Generators": 4},
-        },
-        {
-            "id": "camp-stadium",
-            "name": "Stadium Relief Zone",
-            "node_id": "n-camp-stadium",
-            "lat": 17.408,
-            "lng": 78.492,
-            "urgency": "MEDIUM",
-            "deficits": {"Medical Kits": 20, "Clean Water (L)": 400, "Food Rations": 300, "Power Generators": 2},
-        },
-    ]
-
-    trucks = [
-        {"id": "TRK-01", "callsign": "Alpha Med-1", "status": "IDLE", "lat": 17.428, "lng": 78.442, "current_node": "n-central-wh"},
-        {"id": "TRK-02", "callsign": "Bravo Aqua-2", "status": "IDLE", "lat": 17.432, "lng": 78.415, "current_node": "n-west-wh"},
-        {"id": "TRK-03", "callsign": "Charlie Ration-3", "status": "IDLE", "lat": 17.398, "lng": 78.445, "current_node": "n-south-wh"},
-        {"id": "TRK-04", "callsign": "Delta Volt-4", "status": "IDLE", "lat": 17.462, "lng": 78.432, "current_node": "n-north-wh"},
-    ]
-
-    world: Dict[str, Any] = {
-        "road_nodes": road_nodes,
-        "road_edges": road_edges,
-        "warehouses": warehouses,
-        "camps": camps,
-        "trucks": trucks,
-        "hazard_zones": [],
-        "manifests": [],
-        "swarm_logs": [],
+def _build_state_payload() -> Dict[str, Any]:
+    return {
+        "city": RUNTIME["city"],
+        "weather": RUNTIME["weather"],
+        "global_disasters": RUNTIME["global_disasters"],
+        "local_hazards": RUNTIME["local_hazards"],
+        "suppliers": db_chroma.get_all_suppliers(),
+        "shelters": db_chroma.get_all_shelters(),
+        "vehicles": RUNTIME["vehicles"],
+        "manifests": RUNTIME["manifests"],
+        "reroutes_executed": RUNTIME["reroutes_executed"],
+        "people_served": RUNTIME["people_served"],
+        "latest_sitrep": RUNTIME["latest_sitrep"],
+        "chroma_counts": db_chroma.get_collection_counts(),
+        "swarm_logs": db_chroma.get_swarm_memory(limit=80),
     }
-
-    append_swarm_log(
-        world["swarm_logs"],
-        agent="HAZARD",
-        action="TELEMETRY_ONLINE",
-        message="Regional sensor grid online: 14 road segments OPEN across 4 warehouses & 4 relief camps.",
-        latency_ms=4,
-    )
-
-    # Seed 1 active convoy crossing Main River Bridge so triggering Flash Flood demonstrates live mid-transit reroute!
-    alloc = inventory_agent(world, camp_id="camp-river", item_type="Medical Kits", quantity=40)
-    route = routing_agent(world, origin_node=alloc["origin_node"], dest_node=alloc["dest_node"], reason="Initial critical dispatch")
-    dispatch_agent(world, alloc, route)
-
-    return world
-
-
-def load_world() -> Dict[str, Any]:
-    if not WORLD_FILE.exists():
-        w = build_initial_world_state()
-        save_world(w)
-        return w
-    try:
-        raw = WORLD_FILE.read_text(encoding="utf-8").strip()
-        if not raw:
-            raise ValueError("Empty world_state.json")
-        return json.loads(raw)
-    except Exception:
-        w = build_initial_world_state()
-        save_world(w)
-        return w
-
-
-def save_world(world: Dict[str, Any]) -> None:
-    WORLD_FILE.write_text(json.dumps(world, indent=2), encoding="utf-8")
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    load_world()
 
 
 @app.get("/")
@@ -215,88 +183,84 @@ def serve_index() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    return {"status": "ok", "service": "PS 02 Emergency Logistics Swarm"}
+    return {"status": "ok", "chroma_counts": db_chroma.get_collection_counts()}
 
 
 @app.get("/api/state")
 def get_state() -> Dict[str, Any]:
-    w = load_world()
-    return {**w, "swarm_logs": w.get("swarm_logs", [])[-120:]}
+    return _build_state_payload()
 
 
-@app.post("/api/reset-demo")
-def reset_demo() -> Dict[str, Any]:
-    w = build_initial_world_state()
-    save_world(w)
-    return {"status": "reset", "state": w}
+class RegionPayload(BaseModel):
+    city_key: str
 
 
-class HazardRequest(BaseModel):
-    scenario: str  # flash_flood_bridge | landslide_north | clear_all
-    world_state: Dict[str, Any] | None = None
+@app.post("/api/region/switch")
+async def switch_region(payload: RegionPayload) -> Dict[str, Any]:
+    if payload.city_key.lower() not in PRESET_CITIES:
+        raise HTTPException(status_code=400, detail="Unsupported city key")
+    await initialize_region(payload.city_key.lower(), force_overpass=True)
+    return {"status": "switched", "state": _build_state_payload()}
 
 
-@app.post("/api/hazard/trigger")
-def trigger_hazard(payload: HazardRequest) -> Dict[str, Any]:
-    w = payload.world_state if payload.world_state else load_world()
-    try:
-        result = hazard_agent(w, payload.scenario)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    save_world(w)
-    return {"result": result, "state": {**w, "swarm_logs": w["swarm_logs"][-120:]}}
+class HazardClickPayload(BaseModel):
+    lat: float
+    lng: float
+    radius_m: float = 700.0
+    title: str = "Road Disruption / Flood Zone"
 
 
-class DispatchRequest(BaseModel):
-    camp_id: str
+@app.post("/api/hazards/place")
+async def place_hazard(payload: HazardClickPayload) -> Dict[str, Any]:
+    res = await sentinel_inject_map_hazard(
+        RUNTIME, lat=payload.lat, lng=payload.lng, radius_m=payload.radius_m, title=payload.title
+    )
+    return {"result": res, "state": _build_state_payload()}
+
+
+@app.post("/api/hazards/clear")
+async def clear_hazards() -> Dict[str, Any]:
+    RUNTIME["local_hazards"] = []
+    emit_swarm_event(
+        agent_name="SENTINEL",
+        handoff="SENTINEL -> ROUTING",
+        event_type="HAZARDS_CLEARED",
+        severity="SUCCESS",
+        reasoning="Cleared all localized road disruption zones.",
+    )
+    return {"status": "cleared", "state": _build_state_payload()}
+
+
+class OrderPayload(BaseModel):
+    shelter_id: str
+    supply_query: str
     item_type: str
     quantity: int
-    world_state: Dict[str, Any] | None = None
 
 
-@app.post("/api/dispatch/request")
-def create_dispatch(payload: DispatchRequest) -> Dict[str, Any]:
+@app.post("/api/orders")
+async def create_order(payload: OrderPayload) -> Dict[str, Any]:
     if payload.quantity <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be positive")
-    w = payload.world_state if payload.world_state else load_world()
     try:
-        alloc = inventory_agent(w, payload.camp_id, payload.item_type, payload.quantity)
-        route = routing_agent(w, alloc["origin_node"], alloc["dest_node"], reason="Requested relief dispatch")
-        if not route["reachable"]:
-            raise HTTPException(status_code=400, detail="No safe unblocked route available to destination")
-        manifest = dispatch_agent(w, alloc, route)
+        manifest = await dispatch_real_mission(
+            RUNTIME,
+            shelter_id=payload.shelter_id,
+            supply_query=payload.supply_query,
+            item_type=payload.item_type,
+            quantity=payload.quantity,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    save_world(w)
-    return {"manifest": manifest, "state": {**w, "swarm_logs": w["swarm_logs"][-120:]}}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"OSRM/API error: {exc}")
+    return {"manifest": manifest, "state": _build_state_payload()}
 
 
-class StatePayload(BaseModel):
-    world_state: Dict[str, Any] | None = None
-
-
-@app.post("/api/dispatch/auto-fulfill")
-def auto_fulfill_deficits(payload: StatePayload | None = None) -> Dict[str, Any]:
-    w = payload.world_state if (payload and payload.world_state) else load_world()
-    dispatched = []
-    for camp in w["camps"]:
-        for item_type, deficit in list(camp.get("deficits", {}).items()):
-            if deficit > 0:
-                try:
-                    alloc = inventory_agent(w, camp["id"], item_type, deficit)
-                    route = routing_agent(w, alloc["origin_node"], alloc["dest_node"], reason=f"Auto-fulfill {camp['urgency']} deficit")
-                    if route["reachable"]:
-                        dispatched.append(dispatch_agent(w, alloc, route))
-                        break  # 1 primary dispatch per camp per click for clear visualization
-                except ValueError:
-                    continue
-    save_world(w)
-    return {"dispatched_count": len(dispatched), "state": {**w, "swarm_logs": w["swarm_logs"][-120:]}}
-
-
-@app.post("/api/fleet/tick")
-def fleet_tick(payload: StatePayload | None = None) -> Dict[str, Any]:
-    w = payload.world_state if (payload and payload.world_state) else load_world()
-    res = advance_fleet_tick(w)
-    save_world(w)
-    return {"tick": res, "state": {**w, "swarm_logs": w["swarm_logs"][-120:]}}
+@app.post("/api/weather/refresh")
+async def refresh_weather() -> Dict[str, Any]:
+    city = RUNTIME["city"]
+    weather = await fetch_open_meteo(city["lat"], city["lng"])
+    RUNTIME["weather"] = weather
+    await sentinel_evaluate_weather(weather, city["name"])
+    return {"weather": weather, "state": _build_state_payload()}

@@ -1,6 +1,7 @@
 .env
+.vercel
 __pycache__/
 *.pyc
+chroma_db/
+ps01_detective/
 world_state.json
-
-.vercel

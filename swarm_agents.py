@@ -1,23 +1,24 @@
-"""PS 02: Autonomous Emergency Response & Supply Chain Logistics Swarm.
+"""5-Agent Real-Data Swarm Engine for PS 02.
 
-Four specialized agents communicating via structured JSON messages and
-appending step-by-step decisions to `swarm_logs`:
-1. hazard_agent    — Monitors disaster telemetry, blocks affected edges, emits HAZARD_ALERT
-2. inventory_agent — Matches shelter deficits to nearest warehouse with stock & reserves qty
-3. routing_agent   — Dijkstra shortest-path weighted by distance, flood risk & bridge status
-4. dispatch_agent  — Assigns truck, tracks live coordinates, generates Relief Dispatch Manifest
+Powered by:
+- ChromaDB vector search & persistence (db_chroma.py)
+- Live Open-Meteo + NASA EONET + USGS + Overpass OSM (live_feeds.py)
+- Live OSRM road-snapped GeoJSON routing & detours (real_router.py)
+- Optional Gemini AI sitrep synthesis (GEMINI_API_KEY in .env)
 """
 
 from __future__ import annotations
 
-import heapq
+import asyncio
 import os
-import time
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
+
+import db_chroma
+from real_router import fetch_osrm_route, route_intersects_hazards
 
 load_dotenv()
 
@@ -30,488 +31,345 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "ge
 
 
 def _get_client():
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "your_gemini_api_key_here" or genai is None:
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not key or key == "your_gemini_api_key_here" or genai is None:
         return None
     try:
-        return genai.Client(api_key=api_key)
+        return genai.Client(api_key=key)
     except Exception:
         return None
 
 
-def append_swarm_log(
-    logs: Optional[List[Dict[str, Any]]],
-    agent: str,
-    action: str,
-    message: str,
-    latency_ms: int = 1,
+def emit_swarm_event(
+    agent_name: str,
+    handoff: str,
+    event_type: str,
+    severity: str,
+    reasoning: str,
     payload: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    now = datetime.now()
     entry = {
-        "id": f"swlog-{uuid.uuid4().hex[:8]}",
-        "timestamp": now.strftime("%H:%M:%S"),
-        "agent": agent.upper(),  # HAZARD, INVENTORY, ROUTING, DISPATCH
-        "action": action,
-        "message": message,
-        "latency_ms": max(1, int(latency_ms)),
+        "id": f"sw-{uuid.uuid4().hex[:8]}",
+        "timestamp": datetime.now().strftime("%H:%M:%S"),
+        "agent_name": agent_name.upper(),
+        "handoff": handoff,
+        "event_type": event_type,
+        "severity": severity.upper(),
+        "reasoning": reasoning,
         "payload": payload or {},
     }
-    if logs is not None:
-        logs.append(entry)
+    db_chroma.log_swarm_memory(entry)
     return entry
 
 
 # ---------------------------------------------------------------------------
-# Agent 1: Hazard & Telemetry Monitor Agent
+# 1. Weather & Hazard Sentinel Agent (SENTINEL)
 # ---------------------------------------------------------------------------
 
-DISASTER_PRESETS: Dict[str, Dict[str, Any]] = {
-    "flash_flood_bridge": {
-        "id": "haz-flood-bridge",
-        "title": "Flash Flood — Main River Bridge",
-        "severity": "CRITICAL",
-        "blocked_edges": ["e-bridge-main", "e-river-east"],
-        "polygon": [
-            [17.425, 78.448],
-            [17.434, 78.458],
-            [17.428, 78.472],
-            [17.417, 78.464],
-        ],
-        "center": [17.426, 78.460],
-        "alert_text": "FLASH FLOOD WARNING: River surge submerged Main Bridge & East River Crossing. Edges marked BLOCKED.",
-    },
-    "landslide_north": {
-        "id": "haz-landslide-north",
-        "title": "Landslide — North Ridge Highway",
-        "severity": "HIGH",
-        "blocked_edges": ["e-north-pass", "e-hill-bypass"],
-        "polygon": [
-            [17.452, 78.442],
-            [17.462, 78.455],
-            [17.454, 78.470],
-            [17.445, 78.456],
-        ],
-        "center": [17.453, 78.456],
-        "alert_text": "LANDSLIDE TELEMETRY: Debris blocked North Ridge Highway & Hill Bypass. Rerouting northern convoys.",
-    },
-}
+async def sentinel_evaluate_weather(weather: Dict[str, Any], city_name: str) -> Dict[str, Any]:
+    precip = float(weather.get("precipitation_mm") or 0.0)
+    wind = float(weather.get("wind_speed_kmh") or 0.0)
+    temp = weather.get("temperature_c")
+    cond = weather.get("condition", "Unknown")
 
-
-def hazard_agent(
-    world: Dict[str, Any],
-    scenario: str,
-) -> Dict[str, Any]:
-    """Triggers or clears disaster polygons, marks road edges BLOCKED, and broadcasts HAZARD_ALERT."""
-    t0 = time.perf_counter()
-    logs = world["swarm_logs"]
-
-    if scenario == "clear_all":
-        for edge in world["road_edges"]:
-            edge["status"] = "OPEN"
-            edge["flood_risk"] = edge.get("base_risk", 1.0)
-        world["hazard_zones"] = []
-        append_swarm_log(
-            logs,
-            agent="HAZARD",
-            action="ALL_CLEAR",
-            message="All flood/landslide barriers cleared. All road segments restored to OPEN.",
-            latency_ms=int((time.perf_counter() - t0) * 1000) + 2,
-            payload={"blocked_edges": 0},
+    if precip >= 15.0 or wind >= 55.0:
+        severity = "CRITICAL"
+        msg = (
+            f"Live Open-Meteo alert for {city_name}: {cond} "
+            f"({precip} mm precip, {wind} km/h wind, {temp}°C). High flood/disruption risk."
         )
-        return {"status": "CLEARED", "blocked_edges": [], "rerouted_trucks": 0}
-
-    preset = DISASTER_PRESETS.get(scenario)
-    if not preset:
-        raise ValueError(f"Unknown hazard scenario: {scenario}")
-
-    # Idempotently add hazard polygon
-    existing_ids = {h["id"] for h in world["hazard_zones"]}
-    if preset["id"] not in existing_ids:
-        world["hazard_zones"].append(
-            {
-                "id": preset["id"],
-                "title": preset["title"],
-                "severity": preset["severity"],
-                "polygon": preset["polygon"],
-                "center": preset["center"],
-                "blocked_edges": preset["blocked_edges"],
-                "triggered_at": datetime.now().strftime("%H:%M:%S"),
-            }
+    elif precip >= 3.0 or wind >= 35.0:
+        severity = "WARNING"
+        msg = (
+            f"Live Open-Meteo advisory for {city_name}: {cond} "
+            f"({precip} mm precip, {wind} km/h wind, {temp}°C). Monitoring road surfaces."
+        )
+    else:
+        severity = "INFO"
+        msg = (
+            f"Live Open-Meteo telemetry for {city_name}: {cond} "
+            f"({temp}°C, {precip} mm precip, {wind} km/h wind). Corridors nominal."
         )
 
-    blocked_names = []
-    for edge in world["road_edges"]:
-        if edge["id"] in preset["blocked_edges"]:
-            edge["status"] = "BLOCKED"
-            edge["flood_risk"] = 999.0
-            blocked_names.append(edge["name"])
-
-    alert_payload = {
-        "event": "HAZARD_ALERT",
-        "severity": preset["severity"],
-        "hazard_id": preset["id"],
-        "blocked_edge_ids": preset["blocked_edges"],
-        "blocked_roads": blocked_names,
-    }
-    append_swarm_log(
-        logs,
-        agent="HAZARD",
-        action="HAZARD_ALERT",
-        message=preset["alert_text"],
-        latency_ms=int((time.perf_counter() - t0) * 1000) + 3,
-        payload=alert_payload,
+    return emit_swarm_event(
+        agent_name="SENTINEL",
+        handoff="SENTINEL -> ROUTING",
+        event_type="LIVE_WEATHER_TELEMETRY",
+        severity=severity,
+        reasoning=msg,
+        payload=weather,
     )
 
-    # Check if any active trucks in transit are using newly blocked edges -> mid-transit reroute!
-    rerouted_count = 0
-    for truck in world["trucks"]:
-        if truck.get("status") not in ("IN_TRANSIT", "DISPATCHED", "REROUTED"):
-            continue
-        if any(eid in preset["blocked_edges"] for eid in truck.get("edge_ids", [])):
-            current_node = truck.get("current_node") or truck["origin_node"]
-            dest_node = truck["dest_node"]
-            new_route = routing_agent(
-                world,
-                origin_node=current_node,
-                dest_node=dest_node,
-                baseline_eta_min=truck.get("original_eta_min"),
-                reason=f"Mid-transit detour avoiding {preset['title']}",
-            )
-            if new_route["reachable"]:
-                truck["path_nodes"] = new_route["path_nodes"]
-                truck["path_coords"] = new_route["path_coords"]
-                truck["edge_ids"] = new_route["edge_ids"]
-                truck["step_index"] = 0
-                truck["safe_eta_min"] = new_route["safe_eta_min"]
-                truck["status"] = "REROUTED"
-                # Update linked manifest
-                for m in world["manifests"]:
-                    if m["truck_id"] == truck["id"] and m["status"] != "DELIVERED":
-                        m["status"] = "REROUTED"
-                        m["safe_eta_min"] = new_route["safe_eta_min"]
-                        m["waypoints"] = new_route["waypoints"]
-                        m["detour_note"] = f"Rerouted around {preset['title']}"
-                rerouted_count += 1
 
-    return {
-        "status": "HAZARD_ACTIVE",
-        "hazard": preset["title"],
-        "blocked_edges": preset["blocked_edges"],
-        "rerouted_trucks": rerouted_count,
+async def sentinel_inject_map_hazard(
+    runtime: Dict[str, Any],
+    lat: float,
+    lng: float,
+    radius_m: float = 700.0,
+    title: str = "Localized Road Disruption / Flood Zone",
+) -> Dict[str, Any]:
+    hazard = {
+        "id": f"haz-{uuid.uuid4().hex[:6]}",
+        "title": title,
+        "category": "Localized Flood / Roadblock",
+        "source": "Tactical Map Trigger",
+        "lat": round(lat, 6),
+        "lng": round(lng, 6),
+        "radius_m": float(radius_m),
+        "created_at": datetime.now().strftime("%H:%M:%S"),
     }
+    runtime["local_hazards"].append(hazard)
+    db_chroma.upsert_incident(hazard)
+
+    similar = db_chroma.query_similar_incidents(title, n_results=2)
+    emit_swarm_event(
+        agent_name="SENTINEL",
+        handoff="SENTINEL -> ROUTING",
+        event_type="HAZARD_ZONE_PLACED",
+        severity="CRITICAL",
+        reasoning=(
+            f"Placed {int(radius_m)}m disruption zone at ({hazard['lat']}, {hazard['lng']}). "
+            f"Queried ChromaDB incidents_collection ({len(similar)} similar historical record(s))."
+        ),
+        payload={"hazard": hazard, "similar_incidents": similar},
+    )
+
+    rerouted = await routing_intercept_vehicles(runtime)
+    await supervisor_sitrep(runtime, trigger=f"Hazard placed at ({hazard['lat']}, {hazard['lng']})")
+    return {"hazard": hazard, "rerouted_count": rerouted}
 
 
 # ---------------------------------------------------------------------------
-# Agent 2: Regional Inventory & Supplier Agent
+# 2. Regional Supply & Demand Optimizer Agent (SUPPLY)
 # ---------------------------------------------------------------------------
 
-def inventory_agent(
-    world: Dict[str, Any],
-    camp_id: str,
+def supply_semantic_match(supply_query: str, item_type: str, quantity: int) -> Dict[str, Any]:
+    """Query ChromaDB suppliers_collection semantically and reserve stock from best supplier."""
+    matches = db_chroma.query_suppliers_semantic(supply_query, n_results=5)
+    if not matches:
+        raise ValueError("No suppliers indexed in ChromaDB")
+
+    chosen = None
+    for s in matches:
+        if int(s["stock"].get(item_type, 0)) >= quantity:
+            chosen = s
+            break
+    if not chosen:
+        # Fallback to highest stock supplier
+        matches.sort(key=lambda x: int(x["stock"].get(item_type, 0)), reverse=True)
+        chosen = matches[0]
+        avail = int(chosen["stock"].get(item_type, 0))
+        if avail <= 0:
+            raise ValueError(f"Zero stock remaining for {item_type} across Overpass suppliers")
+        quantity = avail
+
+    chosen["stock"][item_type] = max(0, int(chosen["stock"].get(item_type, 0)) - quantity)
+    db_chroma.update_supplier_stock(chosen["id"], chosen["stock"])
+
+    emit_swarm_event(
+        agent_name="SUPPLY",
+        handoff="SUPPLY -> ROUTING",
+        event_type="CHROMA_SEMANTIC_MATCH",
+        severity="INFO",
+        reasoning=(
+            f"ChromaDB semantic query '{supply_query}' matched {chosen['name']} ({chosen['kind']}, "
+            f"distance={chosen.get('semantic_distance')}). Reserved {quantity}x {item_type}."
+        ),
+        payload={"supplier_id": chosen["id"], "item_type": item_type, "quantity": quantity},
+    )
+    return {"supplier": chosen, "quantity": quantity, "item_type": item_type}
+
+
+# ---------------------------------------------------------------------------
+# 3. Safe-Route Pathfinder Agent (ROUTING via Live OSRM)
+# ---------------------------------------------------------------------------
+
+async def routing_compute_osrm(
+    origin_lat: float,
+    origin_lng: float,
+    dest_lat: float,
+    dest_lng: float,
+    hazards: List[Dict[str, Any]],
+    context: str = "OSRM real road routing",
+) -> Dict[str, Any]:
+    route = await fetch_osrm_route(origin_lat, origin_lng, dest_lat, dest_lng, hazards=hazards)
+    emit_swarm_event(
+        agent_name="ROUTING",
+        handoff="ROUTING -> DISPATCH",
+        event_type="OSRM_DETOUR_COMPUTED" if route["rerouted"] else "OSRM_ROUTE_COMPUTED",
+        severity="WARNING" if route["rerouted"] else "INFO",
+        reasoning=(
+            f"{context}: OSRM road path {route['distance_km']} km ({route['duration_min']} min)"
+            + (
+                f" — DETOURED around '{route['avoided_hazard']}' (baseline was {route['baseline_distance_km']} km / {route['baseline_duration_min']} min)."
+                if route["rerouted"]
+                else "."
+            )
+        ),
+        payload={
+            "distance_km": route["distance_km"],
+            "duration_min": route["duration_min"],
+            "rerouted": route["rerouted"],
+        },
+    )
+    return route
+
+
+async def routing_intercept_vehicles(runtime: Dict[str, Any]) -> int:
+    rerouted = 0
+    hazards = runtime["local_hazards"]
+    for v in runtime["vehicles"]:
+        if v.get("status") not in ("IN_TRANSIT", "REROUTED"):
+            continue
+        coords = v.get("coords") or []
+        idx = int(v.get("step_index", 0))
+        remaining_coords = coords[idx:]
+        if route_intersects_hazards(remaining_coords, hazards):
+            cur_lat, cur_lng = v["lat"], v["lng"]
+            new_route = await routing_compute_osrm(
+                cur_lat,
+                cur_lng,
+                v["dest_lat"],
+                v["dest_lng"],
+                hazards=hazards,
+                context=f"Mid-transit OSRM reroute for {v['id']}",
+            )
+            v["coords"] = new_route["coords"]
+            v["geojson"] = new_route["geojson"]
+            v["step_index"] = 0
+            v["distance_km"] = new_route["distance_km"]
+            v["duration_min"] = new_route["duration_min"]
+            v["status"] = "REROUTED"
+            runtime["reroutes_executed"] += 1
+
+            for m in runtime["manifests"]:
+                if m["vehicle_id"] == v["id"] and m["status"] != "DELIVERED":
+                    m["status"] = "REROUTED"
+                    m["distance_km"] = new_route["distance_km"]
+                    m["duration_min"] = new_route["duration_min"]
+            rerouted += 1
+    return rerouted
+
+
+# ---------------------------------------------------------------------------
+# 4. Fleet Dispatch & Logistics Coordinator Agent (DISPATCH)
+# ---------------------------------------------------------------------------
+
+async def dispatch_real_mission(
+    runtime: Dict[str, Any],
+    shelter_id: str,
+    supply_query: str,
     item_type: str,
     quantity: int,
 ) -> Dict[str, Any]:
-    """Matches a relief camp deficit to the optimal warehouse with sufficient stock and reserves it."""
-    t0 = time.perf_counter()
-    logs = world["swarm_logs"]
+    shelters = db_chroma.get_all_shelters()
+    shelter = next((s for s in shelters if s["id"] == shelter_id), None)
+    if not shelter:
+        raise ValueError(f"Shelter '{shelter_id}' not found in ChromaDB")
 
-    camp = next((c for c in world["camps"] if c["id"] == camp_id), None)
-    if not camp:
-        raise ValueError(f"Relief camp '{camp_id}' not found")
+    alloc = supply_semantic_match(supply_query, item_type, quantity)
+    sup = alloc["supplier"]
+    actual_qty = alloc["quantity"]
 
-    # Find warehouses with sufficient stock, ranked by shortest safe route ETA (or straight distance)
-    eligible: List[Tuple[float, Dict[str, Any], Dict[str, Any]]] = []
-    for wh in world["warehouses"]:
-        avail = wh["stock"].get(item_type, 0)
-        if avail >= quantity:
-            route_preview = routing_agent(
-                world,
-                origin_node=wh["node_id"],
-                dest_node=camp["node_id"],
-                log_result=False,
-            )
-            if route_preview["reachable"]:
-                eligible.append((route_preview["safe_eta_min"], wh, route_preview))
-
-    if not eligible:
-        append_swarm_log(
-            logs,
-            agent="INVENTORY",
-            action="STOCK_SHORTAGE",
-            message=f"No reachable warehouse has {quantity}x {item_type} for {camp['name']}.",
-            latency_ms=int((time.perf_counter() - t0) * 1000) + 2,
-            payload={"camp_id": camp_id, "item": item_type, "requested": quantity},
-        )
-        raise ValueError(f"No reachable warehouse has {quantity} units of {item_type}")
-
-    eligible.sort(key=lambda x: x[0])
-    best_eta, chosen_wh, _ = eligible[0]
-
-    # Reserve inventory
-    chosen_wh["stock"][item_type] -= quantity
-    camp["deficits"][item_type] = max(0, camp["deficits"].get(item_type, 0) - quantity)
-
-    allocation = {
-        "warehouse_id": chosen_wh["id"],
-        "warehouse_name": chosen_wh["name"],
-        "origin_node": chosen_wh["node_id"],
-        "camp_id": camp["id"],
-        "camp_name": camp["name"],
-        "dest_node": camp["node_id"],
-        "item_type": item_type,
-        "quantity": quantity,
-        "remaining_stock": chosen_wh["stock"][item_type],
-        "estimated_eta_min": best_eta,
-    }
-
-    append_swarm_log(
-        logs,
-        agent="INVENTORY",
-        action="STOCK_RESERVED",
-        message=(
-            f"Allocated {quantity}x {item_type} from {chosen_wh['name']} → {camp['name']} "
-            f"(remaining stock: {chosen_wh['stock'][item_type]})."
-        ),
-        latency_ms=int((time.perf_counter() - t0) * 1000) + 4,
-        payload=allocation,
+    route = await routing_compute_osrm(
+        sup["lat"],
+        sup["lng"],
+        shelter["lat"],
+        shelter["lng"],
+        hazards=runtime["local_hazards"],
+        context=f"Dispatch {sup['name']} -> {shelter['name']}",
     )
-    return allocation
 
-
-# ---------------------------------------------------------------------------
-# Agent 3: Safe-Route Pathfinder Agent (Weighted Dijkstra)
-# ---------------------------------------------------------------------------
-
-def _dijkstra_path(
-    nodes: Dict[str, Dict[str, Any]],
-    edges: List[Dict[str, Any]],
-    origin: str,
-    dest: str,
-    ignore_blocks: bool = False,
-) -> Optional[Dict[str, Any]]:
-    adj: Dict[str, List[Tuple[str, float, Dict[str, Any]]]] = {nid: [] for nid in nodes}
-    for e in edges:
-        if not ignore_blocks and e.get("status") == "BLOCKED":
-            continue
-        risk = 1.0 if ignore_blocks else float(e.get("flood_risk", 1.0))
-        weight = float(e["distance_km"]) * risk
-        adj[e["from"]].append((e["to"], weight, e))
-        adj[e["to"]].append((e["from"], weight, e))
-
-    dist: Dict[str, float] = {origin: 0.0}
-    prev_node: Dict[str, str] = {}
-    prev_edge: Dict[str, Dict[str, Any]] = {}
-    pq: List[Tuple[float, str]] = [(0.0, origin)]
-
-    while pq:
-        cost, u = heapq.heappop(pq)
-        if cost > dist.get(u, float("inf")):
-            continue
-        if u == dest:
-            break
-        for v, w, edge in adj.get(u, []):
-            nc = cost + w
-            if nc < dist.get(v, float("inf")):
-                dist[v] = nc
-                prev_node[v] = u
-                prev_edge[v] = edge
-                heapq.heappush(pq, (nc, v))
-
-    if dest not in dist:
-        return None
-
-    path_nodes = []
-    edge_ids = []
-    total_km = 0.0
-    cur = dest
-    while cur != origin:
-        path_nodes.append(cur)
-        e = prev_edge[cur]
-        edge_ids.append(e["id"])
-        total_km += float(e["distance_km"])
-        cur = prev_node[cur]
-    path_nodes.append(origin)
-    path_nodes.reverse()
-    edge_ids.reverse()
-
-    # Assume average emergency convoy speed 36 km/h -> 1.67 min/km
-    eta_min = round(total_km * 1.65, 1)
-    coords = [[nodes[n]["lat"], nodes[n]["lng"]] for n in path_nodes]
-    waypoints = [nodes[n]["label"] for n in path_nodes]
-    return {
-        "path_nodes": path_nodes,
-        "path_coords": coords,
-        "waypoints": waypoints,
-        "edge_ids": edge_ids,
-        "distance_km": round(total_km, 2),
-        "eta_min": eta_min,
+    veh_id = f"VEH-{len(runtime['vehicles']) + 1:02d}"
+    coords = route["coords"]
+    vehicle = {
+        "id": veh_id,
+        "callsign": f"Relief Unit {len(runtime['vehicles']) + 1}",
+        "origin_name": sup["name"],
+        "dest_name": shelter["name"],
+        "dest_lat": shelter["lat"],
+        "dest_lng": shelter["lng"],
+        "lat": coords[0][0],
+        "lng": coords[0][1],
+        "coords": coords,
+        "geojson": route["geojson"],
+        "baseline_geojson": route["baseline_geojson"],
+        "step_index": 0,
+        "distance_km": route["distance_km"],
+        "duration_min": route["duration_min"],
+        "cargo": f"{actual_qty}x {item_type}",
+        "status": "REROUTED" if route["rerouted"] else "IN_TRANSIT",
     }
+    runtime["vehicles"].append(vehicle)
 
-
-def routing_agent(
-    world: Dict[str, Any],
-    origin_node: str,
-    dest_node: str,
-    baseline_eta_min: Optional[float] = None,
-    reason: str = "Initial safe route calculation",
-    log_result: bool = True,
-) -> Dict[str, Any]:
-    """Computes shortest safe Dijkstra path avoiding all BLOCKED edges and compares Original vs Safe ETA."""
-    t0 = time.perf_counter()
-    nodes = {n["id"]: n for n in world["road_nodes"]}
-    edges = world["road_edges"]
-
-    unblocked_baseline = _dijkstra_path(nodes, edges, origin_node, dest_node, ignore_blocks=True)
-    safe_route = _dijkstra_path(nodes, edges, origin_node, dest_node, ignore_blocks=False)
-
-    orig_eta = baseline_eta_min or (unblocked_baseline["eta_min"] if unblocked_baseline else 0.0)
-
-    if not safe_route:
-        if log_result:
-            append_swarm_log(
-                world["swarm_logs"],
-                agent="ROUTING",
-                action="NO_SAFE_PATH",
-                message=f"All paths from {origin_node} to {dest_node} are currently BLOCKED.",
-                latency_ms=int((time.perf_counter() - t0) * 1000) + 2,
-            )
-        return {"reachable": False, "original_eta_min": orig_eta, "safe_eta_min": None}
-
-    detour_delta = round(safe_route["eta_min"] - orig_eta, 1)
-    if log_result:
-        append_swarm_log(
-            world["swarm_logs"],
-            agent="ROUTING",
-            action="SAFE_PATH_COMPUTED",
-            message=(
-                f"{reason}: {' → '.join(safe_route['waypoints'])} "
-                f"({safe_route['distance_km']} km | Original ETA: {orig_eta}m → Safe ETA: {safe_route['eta_min']}m)."
-            ),
-            latency_ms=int((time.perf_counter() - t0) * 1000) + 3,
-            payload={
-                "waypoints": safe_route["waypoints"],
-                "distance_km": safe_route["distance_km"],
-                "original_eta_min": orig_eta,
-                "safe_eta_min": safe_route["eta_min"],
-                "detour_added_min": max(0.0, detour_delta),
-            },
-        )
-
-    return {
-        "reachable": True,
-        "path_nodes": safe_route["path_nodes"],
-        "path_coords": safe_route["path_coords"],
-        "waypoints": safe_route["waypoints"],
-        "edge_ids": safe_route["edge_ids"],
-        "distance_km": safe_route["distance_km"],
-        "original_eta_min": orig_eta,
-        "safe_eta_min": safe_route["eta_min"],
-    }
-
-
-# ---------------------------------------------------------------------------
-# Agent 4: Fleet Dispatch & Recovery Coordinator Agent
-# ---------------------------------------------------------------------------
-
-def dispatch_agent(
-    world: Dict[str, Any],
-    allocation: Dict[str, Any],
-    route: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Assigns the best available supply truck and generates a Relief Dispatch Manifest."""
-    t0 = time.perf_counter()
-    logs = world["swarm_logs"]
-
-    idle_trucks = [t for t in world["trucks"] if t.get("status") in ("IDLE", "DELIVERED")]
-    if idle_trucks:
-        truck = idle_trucks[0]
-    else:
-        # Reuse a truck or spawn an overflow reserve unit
-        truck = {
-            "id": f"TRK-{len(world['trucks']) + 1:02d}",
-            "callsign": f"Relief Unit {len(world['trucks']) + 1}",
-            "capacity": 500,
-        }
-        world["trucks"].append(truck)
-
-    truck["status"] = "IN_TRANSIT"
-    truck["origin_node"] = allocation["origin_node"]
-    truck["dest_node"] = allocation["dest_node"]
-    truck["current_node"] = allocation["origin_node"]
-    truck["path_nodes"] = route["path_nodes"]
-    truck["path_coords"] = route["path_coords"]
-    truck["edge_ids"] = route["edge_ids"]
-    truck["step_index"] = 0
-    truck["lat"] = route["path_coords"][0][0]
-    truck["lng"] = route["path_coords"][0][1]
-    truck["original_eta_min"] = route["original_eta_min"]
-    truck["safe_eta_min"] = route["safe_eta_min"]
-    truck["cargo"] = f"{allocation['quantity']}x {allocation['item_type']}"
-    truck["destination_name"] = allocation["camp_name"]
-
-    manifest_id = f"MAN-{uuid.uuid4().hex[:6].upper()}"
     manifest = {
-        "id": manifest_id,
-        "truck_id": truck["id"],
-        "callsign": truck["callsign"],
-        "warehouse_name": allocation["warehouse_name"],
-        "camp_name": allocation["camp_name"],
-        "item_type": allocation["item_type"],
-        "quantity": allocation["quantity"],
-        "original_eta_min": route["original_eta_min"],
-        "safe_eta_min": route["safe_eta_min"],
-        "waypoints": route["waypoints"],
-        "status": "IN_TRANSIT",
-        "detour_note": "Standard optimal path" if route["safe_eta_min"] <= route["original_eta_min"] else "Safe hazard-avoidance detour",
+        "order_id": f"ORD-{uuid.uuid4().hex[:6].upper()}",
+        "vehicle_id": veh_id,
+        "supplier_name": sup["name"],
+        "shelter_name": shelter["name"],
+        "cargo": vehicle["cargo"],
+        "distance_km": route["distance_km"],
+        "duration_min": route["duration_min"],
+        "baseline_duration_min": route["baseline_duration_min"],
+        "rerouted": route["rerouted"],
+        "status": vehicle["status"],
         "dispatched_at": datetime.now().strftime("%H:%M:%S"),
     }
-    world["manifests"].insert(0, manifest)
+    runtime["manifests"].insert(0, manifest)
 
-    append_swarm_log(
-        logs,
-        agent="DISPATCH",
-        action="TRUCK_DISPATCHED",
-        message=(
-            f"Assigned {truck['callsign']} ({truck['id']}) for {truck['cargo']} "
-            f"from {manifest['warehouse_name']} → {manifest['camp_name']} (Manifest {manifest_id})."
+    emit_swarm_event(
+        agent_name="DISPATCH",
+        handoff="DISPATCH -> FLEET",
+        event_type="MISSION_DISPATCHED",
+        severity="SUCCESS",
+        reasoning=(
+            f"Dispatched {veh_id} with {manifest['cargo']} from {sup['name']} → {shelter['name']} "
+            f"via OSRM ({route['distance_km']} km, {route['duration_min']} min)."
         ),
-        latency_ms=int((time.perf_counter() - t0) * 1000) + 2,
         payload=manifest,
     )
     return manifest
 
 
-def advance_fleet_tick(world: Dict[str, Any]) -> Dict[str, Any]:
-    """Advances all active trucks by 1 waypoint along their safe route coordinates."""
-    moved = 0
-    delivered = 0
-    for truck in world["trucks"]:
-        if truck.get("status") not in ("IN_TRANSIT", "REROUTED"):
-            continue
-        coords = truck.get("path_coords") or []
-        nodes = truck.get("path_nodes") or []
-        idx = int(truck.get("step_index", 0))
-        if idx + 1 < len(coords):
-            idx += 1
-            truck["step_index"] = idx
-            truck["lat"] = coords[idx][0]
-            truck["lng"] = coords[idx][1]
-            if idx < len(nodes):
-                truck["current_node"] = nodes[idx]
-            moved += 1
-            if idx == len(coords) - 1:
-                truck["status"] = "DELIVERED"
-                delivered += 1
-                for m in world["manifests"]:
-                    if m["truck_id"] == truck["id"] and m["status"] != "DELIVERED":
-                        m["status"] = "DELIVERED"
-                append_swarm_log(
-                    world["swarm_logs"],
-                    agent="DISPATCH",
-                    action="CARGO_DELIVERED",
-                    message=f"{truck['callsign']} ({truck['id']}) arrived at {truck.get('destination_name')} and delivered {truck.get('cargo')}.",
-                    latency_ms=2,
-                    payload={"truck_id": truck["id"], "cargo": truck.get("cargo")},
-                )
-    return {"moved": moved, "delivered": delivered}
+# ---------------------------------------------------------------------------
+# 5. Swarm Supervisor Agent (SUPERVISOR)
+# ---------------------------------------------------------------------------
+
+async def supervisor_sitrep(runtime: Dict[str, Any], trigger: str = "Live telemetry sync") -> str:
+    counts = db_chroma.get_collection_counts()
+    w = runtime.get("weather", {})
+    active = sum(1 for v in runtime["vehicles"] if v["status"] in ("IN_TRANSIT", "REROUTED"))
+    hazards_cnt = len(runtime["local_hazards"])
+
+    sitrep = (
+        f"{runtime['city']['name']} ({w.get('condition', 'Live')}, {w.get('temperature_c', '--')}°C): "
+        f"{active} active OSRM convoy(s), {hazards_cnt} localized disruption(s), "
+        f"{counts['suppliers']} Overpass suppliers & {counts['shelters']} shelters indexed in ChromaDB."
+    )
+
+    client = _get_client()
+    if client is not None:
+        try:
+            resp = await asyncio.wait_for(
+                asyncio.to_thread(
+                    client.models.generate_content,
+                    model=GEMINI_MODEL,
+                    contents=f"In 1 concise sentence (<30 words), summarize this live emergency sitrep ({trigger}): {sitrep}",
+                ),
+                timeout=4.0,
+            )
+            if resp and resp.text:
+                sitrep = resp.text.strip()
+        except Exception:
+            pass
+
+    runtime["latest_sitrep"] = sitrep
+    emit_swarm_event(
+        agent_name="SUPERVISOR",
+        handoff="SUPERVISOR -> COMMAND",
+        event_type="SITREP_UPDATED",
+        severity="WARNING" if hazards_cnt > 0 else "INFO",
+        reasoning=sitrep,
+        payload={"chroma_counts": counts},
+    )
+    return sitrep

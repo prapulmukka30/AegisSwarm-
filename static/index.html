@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PS 02: Emergency Logistics Swarm</title>
+  <title>PS 02: Real-Data Emergency Response &amp; Logistics Swarm</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -11,68 +11,50 @@
   <script>
     tailwind.config = {
       darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
-          },
-        },
-      },
+      theme: { extend: { fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] } } },
     };
   </script>
   <style>
-    body {
-      background-color: #060a14;
-      color: #e2e8f0;
-    }
-    .panel {
-      background-color: #0d1424;
-      border: 1px solid #1e293b;
-      border-radius: 1rem;
-    }
-    .leaflet-container { background: #090e1c !important; font-family: 'Inter', sans-serif; }
+    body { background-color: #060a14; color: #e2e8f0; }
+    .panel { background-color: #0d1424; border: 1px solid #1e293b; border-radius: 1rem; }
+    .leaflet-container { background: #090e1c !important; font-family: 'Inter', sans-serif; cursor: crosshair; }
     .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(85%); }
     .clean-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
     .clean-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
     @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-    .live-dot { animation: pulseDot 1.8s infinite ease-in-out; }
+    .live-dot { animation: pulseDot 1.6s infinite ease-in-out; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
 
-  <!-- Clean Top Header -->
+  <!-- Live Telemetry Header -->
   <header class="sticky top-0 z-30 border-b border-slate-800 bg-[#060a14]/95 backdrop-blur-md">
-    <div class="max-w-[1600px] mx-auto px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+    <div class="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300 font-bold text-base">
-          🛰️
-        </div>
+        <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-lg">🛰️</div>
         <div>
-          <h1 class="text-base sm:text-lg font-bold text-white tracking-tight">
-            Emergency Response &amp; Logistics Swarm
-          </h1>
-          <p class="text-xs text-slate-400">
-            Hazard Monitor · Inventory Optimizer · Safe-Route Pathfinder · Fleet Coordinator
-          </p>
+          <h1 class="text-sm sm:text-base font-bold text-white tracking-tight">Emergency Response &amp; Logistics Swarm (Live APIs + ChromaDB + OSRM)</h1>
+          <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+            <span id="badge-weather" class="text-cyan-300 font-mono">Open-Meteo: loading...</span>
+            <span>·</span>
+            <span id="badge-chroma" class="text-violet-300 font-mono">ChromaDB: loading...</span>
+          </div>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium">
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-rose-300">
-          <span>Hazards</span>
-          <strong id="kpi-hazards" class="font-mono text-white">0</strong>
-        </div>
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-amber-300">
-          <span>In Transit</span>
-          <strong id="kpi-transit" class="font-mono text-white">0</strong>
-        </div>
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300">
-          <span>Delivered</span>
-          <strong id="kpi-delivered" class="font-mono text-white">0</strong>
-        </div>
-        <button onclick="resetDemo()" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
-          ↺ Reset
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <select id="city-select" onchange="switchCity(this.value)" class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+          <option value="hyderabad">Hyderabad, India</option>
+          <option value="bengaluru">Bengaluru, India</option>
+          <option value="mumbai">Mumbai, India</option>
+          <option value="chennai">Chennai, India</option>
+          <option value="delhi">New Delhi, India</option>
+        </select>
+        <button onclick="refreshWeather()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition">
+          ↻ Sync Weather
+        </button>
+        <button onclick="clearHazards()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 transition">
+          ✓ Clear Map Hazards
         </button>
       </div>
     </div>
@@ -80,58 +62,31 @@
 
   <div id="toast-box" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
-  <!-- Clean 3-Column Layout -->
-  <main class="flex-1 max-w-[1600px] w-full mx-auto px-5 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+  <!-- 3-Column Command Center -->
+  <main class="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
 
-    <!-- LEFT COLUMN: Controls -->
-    <section class="lg:col-span-4 xl:col-span-3 space-y-5">
-      <!-- Disaster Triggers -->
-      <div class="panel p-5 space-y-3.5">
+    <!-- LEFT: Semantic Supply Order & Overpass Infrastructure -->
+    <section class="lg:col-span-4 xl:col-span-3 space-y-4">
+      <div class="panel p-4 space-y-3">
         <div>
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Disaster Simulation</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Block corridors and trigger live rerouting</p>
-        </div>
-        <div class="space-y-2">
-          <button onclick="triggerHazard('flash_flood_bridge')"
-            class="w-full py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-rose-600/90 hover:bg-rose-500 text-white transition flex items-center justify-between">
-            <span>🌊 Flash Flood (Main Bridge)</span>
-            <span class="text-[10px] font-mono bg-black/25 px-1.5 py-0.5 rounded">CRITICAL</span>
-          </button>
-          <button onclick="triggerHazard('landslide_north')"
-            class="w-full py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-amber-600/90 hover:bg-amber-500 text-white transition flex items-center justify-between">
-            <span>⛰️ Landslide (North Ridge)</span>
-            <span class="text-[10px] font-mono bg-black/25 px-1.5 py-0.5 rounded">HIGH</span>
-          </button>
-          <button onclick="triggerHazard('clear_all')"
-            class="w-full py-2 px-3.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 transition">
-            ✓ Clear All Hazards
-          </button>
-        </div>
-      </div>
-
-      <!-- Relief Dispatch Form -->
-      <div class="panel p-5 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Relief Dispatch</h2>
-          <button onclick="autoFulfill()" class="text-xs font-medium text-cyan-300 hover:text-cyan-200 transition">
-            ⚡ Auto-Fulfill
-          </button>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Semantic Supply Dispatch</h2>
+          <p class="text-[11px] text-slate-400 mt-0.5">Queries ChromaDB vectors → routes via live OSRM</p>
         </div>
 
-        <form onsubmit="submitDispatch(event)" class="space-y-3">
+        <form onsubmit="submitOrder(event)" class="space-y-2.5">
           <div>
-            <label for="sel-camp" class="block text-xs text-slate-400 mb-1">Destination Camp</label>
-            <select id="sel-camp" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500">
-              <option value="camp-river">Riverside Shelter (CRITICAL)</option>
-              <option value="camp-east">Eastside High School (HIGH)</option>
-              <option value="camp-north">North Ridge Camp (HIGH)</option>
-              <option value="camp-stadium">Stadium Relief Zone (MEDIUM)</option>
-            </select>
+            <label for="ord-query" class="block text-[11px] text-slate-400 mb-1">Semantic Supply Query</label>
+            <input id="ord-query" type="text" required value="trauma medical kits and insulin"
+              class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white" />
           </div>
-          <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label for="ord-shelter" class="block text-[11px] text-slate-400 mb-1">Destination Shelter (Overpass OSM)</label>
+            <select id="ord-shelter" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"></select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
             <div>
-              <label for="sel-item" class="block text-xs text-slate-400 mb-1">Supply Item</label>
-              <select id="sel-item" class="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500">
+              <label for="ord-item" class="block text-[11px] text-slate-400 mb-1">Item Pool</label>
+              <select id="ord-item" onchange="syncQueryPreset(this.value)" class="w-full px-2 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white">
                 <option value="Medical Kits">Medical Kits</option>
                 <option value="Clean Water (L)">Clean Water (L)</option>
                 <option value="Food Rations">Food Rations</option>
@@ -139,416 +94,377 @@
               </select>
             </div>
             <div>
-              <label for="inp-qty" class="block text-xs text-slate-400 mb-1">Quantity</label>
-              <input id="inp-qty" type="number" min="1" max="1000" value="30"
-                class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500" />
+              <label for="ord-qty" class="block text-[11px] text-slate-400 mb-1">Quantity</label>
+              <input id="ord-qty" type="number" min="1" max="1000" value="30" class="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white" />
             </div>
           </div>
-          <button type="submit"
-            class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition">
-            Dispatch Supply Convoy
+          <button id="btn-dispatch" type="submit" class="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition">
+            Query ChromaDB &amp; Dispatch OSRM
           </button>
         </form>
+      </div>
 
-        <div class="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2">
-          <button onclick="tickFleet()" class="py-2 px-3 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
-            ▶ Step +1
-          </button>
-          <button id="btn-autoplay" onclick="toggleAutoPlay()" class="py-2 px-3 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
-            ⏵ Auto: ON
-          </button>
+      <!-- Hazard Placement Controls -->
+      <div class="panel p-4 space-y-2.5">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-rose-300">Click-on-Map Hazard Injection</h2>
+        <p class="text-[11px] text-slate-400">Click anywhere on the map to place a live disruption circle and force OSRM road detours.</p>
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <label for="hazard-radius" class="text-slate-400">Radius (m):</label>
+          <input id="hazard-radius" type="number" min="200" max="5000" step="100" value="700" class="w-24 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white font-mono" />
         </div>
+      </div>
+
+      <!-- Real Overpass Suppliers -->
+      <div class="panel p-4 space-y-2.5">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Real Suppliers (Overpass OSM)</h2>
+        <div id="suppliers-list" class="space-y-2 max-h-[240px] overflow-y-auto pr-1 clean-scroll"></div>
       </div>
     </section>
 
-    <!-- CENTER COLUMN: Map & Manifests -->
-    <section class="lg:col-span-8 xl:col-span-5 space-y-5">
+    <!-- CENTER: Real Leaflet Map + Manifests + Global Disasters -->
+    <section class="lg:col-span-8 xl:col-span-5 space-y-4">
       <div class="panel overflow-hidden">
-        <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-cyan-400 live-dot"></span>
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Live Crisis Map</h2>
+            <span class="w-2 h-2 rounded-full bg-rose-400 live-dot"></span>
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Live Real-Road Map (Click Map to Place Hazard)</h2>
           </div>
           <div class="flex items-center gap-3 text-[11px] text-slate-400">
-            <span><span class="text-sky-400">■</span> Warehouse</span>
-            <span><span class="text-rose-400">●</span> Camp</span>
-            <span><span class="text-amber-400">🚚</span> Truck</span>
-            <button id="btn-map-mode" onclick="toggleMapMode()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
-              Tactical SVG
-            </button>
+            <span><span class="text-sky-400">■</span> Depot</span>
+            <span><span class="text-emerald-400">●</span> Shelter</span>
+            <span><span class="text-amber-400">🚚</span> Convoy</span>
           </div>
         </div>
-        <div id="crisis-map" class="w-full h-[360px] z-10"></div>
-        <svg id="svg-map" viewBox="0 0 800 420" class="hidden w-full h-[360px] bg-[#090e1c]"></svg>
+        <div id="real-map" class="w-full h-[380px] z-10"></div>
       </div>
 
-      <!-- Manifests & Inventory -->
-      <div class="panel p-5 space-y-3.5">
-        <div class="flex items-center gap-2 border-b border-slate-800 pb-3">
-          <button id="tab-manifests" onclick="setCenterTab('manifests')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white border border-slate-700">
-            Manifests (<span id="cnt-manifests">0</span>)
+      <!-- Sitrep + Manifests / Global Disasters Tabs -->
+      <div class="panel p-4 space-y-3">
+        <div id="sitrep-box" class="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-200"></div>
+
+        <div class="flex items-center gap-2 border-b border-slate-800 pb-2">
+          <button id="tab-manifests" onclick="setTab('manifests')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white">
+            OSRM Manifests (<span id="cnt-manifests">0</span>)
           </button>
-          <button id="tab-stock" onclick="setCenterTab('stock')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">
-            Warehouses &amp; Camps
+          <button id="tab-disasters" onclick="setTab('disasters')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">
+            Global NASA/USGS (<span id="cnt-disasters">0</span>)
           </button>
         </div>
 
-        <div id="panel-manifests" class="space-y-2.5 max-h-[290px] overflow-y-auto pr-1 clean-scroll"></div>
-        <div id="panel-stock" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[290px] overflow-y-auto pr-1 clean-scroll"></div>
+        <div id="panel-manifests" class="space-y-2 max-h-[250px] overflow-y-auto pr-1 clean-scroll"></div>
+        <div id="panel-disasters" class="hidden space-y-2 max-h-[250px] overflow-y-auto pr-1 clean-scroll"></div>
       </div>
     </section>
 
-    <!-- RIGHT COLUMN: Swarm Trace -->
-    <section class="lg:col-span-12 xl:col-span-4 panel overflow-hidden flex flex-col xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)]">
-      <div class="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between">
+    <!-- RIGHT: ChromaDB Swarm Memory Feed -->
+    <section class="lg:col-span-12 xl:col-span-4 panel overflow-hidden flex flex-col xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)]">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <span class="w-2 h-2 rounded-full bg-emerald-400 live-dot"></span>
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Swarm Decision Trace</h2>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Swarm Memory (ChromaDB)</h2>
         </div>
-        <span id="swarm-log-count" class="text-[11px] font-mono text-slate-400">0 events</span>
+        <span id="log-count" class="text-[11px] font-mono text-slate-400">0 events</span>
       </div>
 
-      <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap gap-1.5">
-        <button onclick="setLogFilter('ALL')" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 text-white">All</button>
-        <button onclick="setLogFilter('HAZARD')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-rose-300 hover:bg-rose-500/10">Hazard</button>
-        <button onclick="setLogFilter('INVENTORY')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/10">Inventory</button>
-        <button onclick="setLogFilter('ROUTING')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-violet-300 hover:bg-violet-500/10">Routing</button>
-        <button onclick="setLogFilter('DISPATCH')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/10">Dispatch</button>
+      <div class="px-3 py-2 border-b border-slate-800 flex flex-wrap gap-1.5">
+        <button onclick="setFilter('ALL')" class="px-2 py-1 rounded text-[11px] font-medium bg-slate-800 text-white">ALL</button>
+        <button onclick="setFilter('SENTINEL')" class="px-2 py-1 rounded text-[11px] font-medium text-rose-300">SENTINEL</button>
+        <button onclick="setFilter('SUPPLY')" class="px-2 py-1 rounded text-[11px] font-medium text-cyan-300">SUPPLY</button>
+        <button onclick="setFilter('ROUTING')" class="px-2 py-1 rounded text-[11px] font-medium text-violet-300">ROUTING</button>
+        <button onclick="setFilter('DISPATCH')" class="px-2 py-1 rounded text-[11px] font-medium text-emerald-300">DISPATCH</button>
+        <button onclick="setFilter('SUPERVISOR')" class="px-2 py-1 rounded text-[11px] font-medium text-amber-300">SUPERVISOR</button>
       </div>
 
-      <div id="swarm-logs-feed" class="p-4 space-y-2.5 overflow-y-auto min-h-[360px] max-h-[680px] xl:flex-1 clean-scroll"></div>
+      <div id="swarm-feed" class="p-3.5 space-y-2.5 overflow-y-auto min-h-[380px] max-h-[680px] xl:flex-1 clean-scroll"></div>
     </section>
-
   </main>
 
   <script>
-    let worldState = null;
+    let appState = null;
     let map = null;
-    let mapLayerGroup = null;
-    let autoPlay = true;
+    let mapLayer = null;
     let logFilter = 'ALL';
-    let mapMode = 'leaflet';
+    let lastCityName = '';
 
-    function escapeHtml(s) {
+    function esc(s) {
       return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
     function showToast(msg, type = 'info') {
       const box = document.getElementById('toast-box');
-      const cls = type === 'error' ? 'bg-rose-950 border-rose-500/60 text-rose-100'
-        : type === 'success' ? 'bg-emerald-950 border-emerald-500/60 text-emerald-100'
+      const cls = type === 'error' ? 'bg-rose-950 border-rose-500 text-rose-100'
+        : type === 'success' ? 'bg-emerald-950 border-emerald-500 text-emerald-100'
         : 'bg-slate-900 border-slate-700 text-slate-100';
       const el = document.createElement('div');
-      el.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl ${cls}`;
+      el.className = `px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-xl ${cls}`;
       el.textContent = msg;
       box.appendChild(el);
-      setTimeout(() => el.remove(), 3000);
+      setTimeout(() => el.remove(), 3500);
     }
 
-    function toggleMapMode() {
-      mapMode = mapMode === 'leaflet' ? 'svg' : 'leaflet';
-      document.getElementById('crisis-map').classList.toggle('hidden', mapMode === 'svg');
-      document.getElementById('svg-map').classList.toggle('hidden', mapMode !== 'svg');
-      document.getElementById('btn-map-mode').textContent = mapMode === 'svg' ? 'Leaflet Map' : 'Tactical SVG';
-      if (mapMode === 'leaflet' && map) setTimeout(() => map.invalidateSize(), 50);
-      renderMap();
+    function syncQueryPreset(item) {
+      const presets = {
+        'Medical Kits': 'trauma medical kits and insulin',
+        'Clean Water (L)': 'portable water filtration and clean water tanks',
+        'Food Rations': 'bulk food rations and emergency warehouse supplies',
+        'Power Generators': 'power generators and rescue station equipment',
+      };
+      document.getElementById('ord-query').value = presets[item] || item;
     }
 
     function initMap() {
-      if (typeof L === 'undefined') {
-        mapMode = 'svg';
-        document.getElementById('crisis-map').classList.add('hidden');
-        document.getElementById('svg-map').classList.remove('hidden');
-        return;
-      }
-      map = L.map('crisis-map', { zoomControl: true }).setView([17.430, 78.455], 12);
+      map = L.map('real-map').setView([17.3850, 78.4867], 12);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 18,
+        maxZoom: 19,
       }).addTo(map);
-      mapLayerGroup = L.layerGroup().addTo(map);
-    }
+      mapLayer = L.layerGroup().addTo(map);
 
-    function renderSvgMap() {
-      const svg = document.getElementById('svg-map');
-      if (!svg || !worldState) return;
-      const proj = (lat, lng) => [60 + ((lng - 78.410) / 0.092) * 680, 370 - ((lat - 17.392) / 0.078) * 320];
-      const nodeMap = {};
-      (worldState.road_nodes || []).forEach((n) => { nodeMap[n.id] = n; });
-      let out = `<defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.6"/></pattern></defs><rect width="800" height="420" fill="url(#grid)"/>`;
-
-      (worldState.hazard_zones || []).forEach((h) => {
-        const pts = h.polygon.map(([la, ln]) => proj(la, ln).join(',')).join(' ');
-        out += `<polygon points="${pts}" fill="rgba(244,63,94,0.24)" stroke="#f43f5e" stroke-width="2"/>`;
+      map.on('click', async (e) => {
+        const radius = parseFloat(document.getElementById('hazard-radius').value) || 700;
+        showToast(`Placing ${radius}m road disruption & recalculating OSRM routes...`, 'info');
+        const res = await fetch('/api/hazards/place', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lat: e.latlng.lat, lng: e.latlng.lng, radius_m: radius }),
+        });
+        const data = await res.json();
+        appState = data.state;
+        renderAll();
+        showToast(`Hazard placed! Rerouted ${data.result.rerouted_count} OSRM convoy(s).`, 'error');
       });
-      (worldState.road_edges || []).forEach((e) => {
-        const a = nodeMap[e.from], b = nodeMap[e.to];
-        if (!a || !b) return;
-        const [x1, y1] = proj(a.lat, a.lng), [x2, y2] = proj(b.lat, b.lng);
-        const blk = e.status === 'BLOCKED';
-        out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${blk ? '#f43f5e' : '#334155'}" stroke-width="${blk ? 4 : 2.5}" ${blk ? 'stroke-dasharray="7 5"' : ''}/>`;
-      });
-      (worldState.trucks || []).forEach((t) => {
-        if ((t.status === 'IN_TRANSIT' || t.status === 'REROUTED') && t.path_coords?.length) {
-          const pts = t.path_coords.map(([la, ln]) => proj(la, ln).join(',')).join(' ');
-          out += `<polyline points="${pts}" fill="none" stroke="${t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee'}" stroke-width="3.5"/>`;
-        }
-      });
-      (worldState.warehouses || []).forEach((w) => {
-        const [x, y] = proj(w.lat, w.lng);
-        out += `<rect x="${x - 7}" y="${y - 7}" width="14" height="14" rx="3" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.8"/><text x="${x}" y="${y + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">${escapeHtml(w.name)}</text>`;
-      });
-      (worldState.camps || []).forEach((c) => {
-        const [x, y] = proj(c.lat, c.lng);
-        out += `<circle cx="${x}" cy="${y}" r="7" fill="#f43f5e" stroke="#ffe4e6" stroke-width="1.8"/><text x="${x}" y="${y + 20}" fill="#cbd5e1" font-size="11" text-anchor="middle">${escapeHtml(c.name)}</text>`;
-      });
-      (worldState.trucks || []).forEach((t) => {
-        if (t.status === 'IDLE') return;
-        const [x, y] = proj(t.lat, t.lng);
-        const col = t.status === 'DELIVERED' ? '#10b981' : t.status === 'REROUTED' ? '#f59e0b' : '#38bdf8';
-        out += `<rect x="${x - 26}" y="${y - 10}" width="52" height="20" rx="10" fill="${col}" stroke="#fff" stroke-width="1.5"/><text x="${x}" y="${y + 4}" fill="#020617" font-size="10" font-weight="bold" text-anchor="middle">${escapeHtml(t.id)}</text>`;
-      });
-      svg.innerHTML = out;
     }
 
     function renderMap() {
-      if (mapMode === 'svg') { renderSvgMap(); return; }
-      if (!map || !mapLayerGroup || !worldState) return;
-      mapLayerGroup.clearLayers();
-      const nodeMap = {};
-      (worldState.road_nodes || []).forEach((n) => { nodeMap[n.id] = n; });
+      if (!map || !mapLayer || !appState) return;
+      mapLayer.clearLayers();
 
-      (worldState.road_edges || []).forEach((e) => {
-        const a = nodeMap[e.from], b = nodeMap[e.to];
-        if (!a || !b) return;
-        const isBlocked = e.status === 'BLOCKED';
-        L.polyline([[a.lat, a.lng], [b.lat, b.lng]], {
-          color: isBlocked ? '#f43f5e' : '#334155',
-          weight: isBlocked ? 4.5 : 2.5,
-          dashArray: isBlocked ? '7 5' : null,
-          opacity: isBlocked ? 0.95 : 0.75,
-        }).bindTooltip(`${e.name} (${e.distance_km} km) · ${e.status}`).addTo(mapLayerGroup);
+      if (appState.city && appState.city.name !== lastCityName) {
+        lastCityName = appState.city.name;
+        map.setView([appState.city.lat, appState.city.lng], 12);
+      }
+
+      // 1. Local hazard circles
+      (appState.local_hazards || []).forEach((h) => {
+        L.circle([h.lat, h.lng], {
+          radius: h.radius_m || 700,
+          color: '#f43f5e',
+          fillColor: '#f43f5e',
+          fillOpacity: 0.28,
+          weight: 2,
+        }).bindPopup(`<b>⚠️ ${esc(h.title)}</b><br/>Radius: ${h.radius_m}m`).addTo(mapLayer);
       });
 
-      (worldState.hazard_zones || []).forEach((h) => {
-        L.polygon(h.polygon, { color: '#f43f5e', fillColor: '#f43f5e', fillOpacity: 0.28, weight: 2 })
-          .bindPopup(`<strong>${escapeHtml(h.title)}</strong> (${escapeHtml(h.severity)})`).addTo(mapLayerGroup);
-      });
-
-      (worldState.trucks || []).forEach((t) => {
-        if ((t.status === 'IN_TRANSIT' || t.status === 'REROUTED') && t.path_coords?.length) {
-          L.polyline(t.path_coords, { color: t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee', weight: 3.5, opacity: 0.95 }).addTo(mapLayerGroup);
+      // 2. Real OSRM GeoJSON Polylines
+      (appState.vehicles || []).forEach((v) => {
+        if (v.baseline_geojson && v.status === 'REROUTED') {
+          L.geoJSON(v.baseline_geojson, { style: { color: '#64748b', weight: 2.5, dashArray: '6 6', opacity: 0.6 } }).addTo(mapLayer);
+        }
+        if (v.geojson) {
+          const col = v.status === 'DELIVERED' ? '#10b981' : v.status === 'REROUTED' ? '#f59e0b' : '#22d3ee';
+          L.geoJSON(v.geojson, { style: { color: col, weight: 4, opacity: 0.9 } }).addTo(mapLayer);
         }
       });
 
-      (worldState.warehouses || []).forEach((w) => {
+      // 3. Real Overpass Suppliers
+      (appState.suppliers || []).forEach((s) => {
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:#0ea5e9;border:2px solid #e0f2fe;width:14px;height:14px;border-radius:3px;"></div>`,
+          html: `<div style="background:#0ea5e9;border:2px solid #fff;width:14px;height:14px;border-radius:3px;"></div>`,
           iconSize: [14, 14], iconAnchor: [7, 7],
         });
-        const stockHtml = Object.entries(w.stock).map(([k, v]) => `${k}: <b>${v}</b>`).join('<br/>');
-        L.marker([w.lat, w.lng], { icon }).bindPopup(`<b>${escapeHtml(w.name)}</b><br/>${stockHtml}`).addTo(mapLayerGroup);
+        const stockHtml = Object.entries(s.stock || {}).map(([k, v]) => `${k}: <b>${v}</b>`).join('<br/>');
+        L.marker([s.lat, s.lng], { icon }).bindPopup(`<b>🏥 ${esc(s.name)}</b><br/><i>${esc(s.kind)}</i><br/>${stockHtml}`).addTo(mapLayer);
       });
 
-      (worldState.camps || []).forEach((c) => {
+      // 4. Real Overpass Shelters
+      (appState.shelters || []).forEach((sh) => {
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:#f43f5e;border:2px solid #ffe4e6;width:14px;height:14px;border-radius:9999px;"></div>`,
-          iconSize: [14, 14], iconAnchor: [7, 7],
+          html: `<div style="background:#10b981;border:2px solid #fff;width:13px;height:13px;border-radius:999px;"></div>`,
+          iconSize: [13, 13], iconAnchor: [6, 6],
         });
-        const defHtml = Object.entries(c.deficits).map(([k, v]) => `${k}: <b>${v}</b>`).join('<br/>');
-        L.marker([c.lat, c.lng], { icon }).bindPopup(`<b>${escapeHtml(c.name)}</b><br/>${defHtml}`).addTo(mapLayerGroup);
+        L.marker([sh.lat, sh.lng], { icon }).bindPopup(`<b>⛺ ${esc(sh.name)}</b><br/>${esc(sh.kind)} · ${esc(sh.urgency)}`).addTo(mapLayer);
       });
 
-      (worldState.trucks || []).forEach((t) => {
-        if (t.status === 'IDLE') return;
-        const color = t.status === 'DELIVERED' ? '#10b981' : t.status === 'REROUTED' ? '#f59e0b' : '#38bdf8';
+      // 5. Active Vehicles along OSRM geometry
+      (appState.vehicles || []).forEach((v) => {
+        const col = v.status === 'DELIVERED' ? '#10b981' : v.status === 'REROUTED' ? '#f59e0b' : '#22d3ee';
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:${color};color:#020617;font-weight:700;font-size:10px;padding:2px 7px;border-radius:999px;border:1.5px solid #fff;white-space:nowrap;">🚚 ${escapeHtml(t.id)}</div>`,
+          html: `<div style="background:${col};color:#020617;font-weight:700;font-size:10px;padding:2px 6px;border-radius:999px;border:1.5px solid #fff;white-space:nowrap;">🚚 ${esc(v.id)}</div>`,
           iconSize: [60, 20], iconAnchor: [30, 10],
         });
-        L.marker([t.lat, t.lng], { icon }).bindPopup(`<b>${escapeHtml(t.callsign)}</b> · ${escapeHtml(t.cargo)}<br/>Safe ETA: ${t.safe_eta_min}m`).addTo(mapLayerGroup);
+        L.marker([v.lat, v.lng], { icon })
+          .bindPopup(`<b>${esc(v.id)} (${esc(v.status)})</b><br/>${esc(v.cargo)}<br/>${v.distance_km} km · ${v.duration_min} min`)
+          .addTo(mapLayer);
       });
     }
 
-    function renderKPIs() {
-      document.getElementById('kpi-hazards').textContent = (worldState.hazard_zones || []).length;
-      document.getElementById('kpi-transit').textContent = (worldState.trucks || []).filter((t) => t.status === 'IN_TRANSIT' || t.status === 'REROUTED').length;
-      document.getElementById('kpi-delivered').textContent = (worldState.manifests || []).filter((m) => m.status === 'DELIVERED').length;
-      document.getElementById('cnt-manifests').textContent = (worldState.manifests || []).length;
+    function renderHeaderAndSelectors() {
+      const w = appState.weather || {};
+      document.getElementById('badge-weather').textContent =
+        `Open-Meteo (${w.observed_at || 'live'}): ${w.temperature_c ?? '--'}°C · ${w.precipitation_mm ?? 0}mm · ${w.wind_speed_kmh ?? 0}km/h`;
+      const c = appState.chroma_counts || {};
+      document.getElementById('badge-chroma').textContent =
+        `ChromaDB: ${c.suppliers || 0} suppliers · ${c.shelters || 0} shelters · ${c.incidents || 0} incidents · ${c.swarm_memory || 0} logs`;
+
+      const sel = document.getElementById('ord-shelter');
+      const prev = sel.value;
+      const shelters = appState.shelters || [];
+      sel.innerHTML = shelters.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.urgency)})</option>`).join('');
+      if (prev && shelters.some((s) => s.id === prev)) sel.value = prev;
+
+      document.getElementById('sitrep-box').innerHTML = `<strong class="text-amber-300">Supervisor:</strong> ${esc(appState.latest_sitrep)}`;
     }
 
-    function renderManifests() {
-      const box = document.getElementById('panel-manifests');
-      const manifests = worldState.manifests || [];
-      if (!manifests.length) {
-        box.innerHTML = '<div class="text-xs text-slate-400 text-center py-6">No active manifests.</div>';
-        return;
-      }
-      box.innerHTML = manifests.map((m) => {
-        const badge = m.status === 'DELIVERED'
-          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-          : m.status === 'REROUTED'
-            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-            : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
-        return `
-          <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-white">${escapeHtml(m.callsign)} · ${escapeHtml(m.quantity)}× ${escapeHtml(m.item_type)}</span>
-              <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${badge}">${escapeHtml(m.status)}</span>
-            </div>
-            <div class="text-xs text-slate-300">${escapeHtml(m.warehouse_name)} → <span class="text-white font-medium">${escapeHtml(m.camp_name)}</span></div>
-            <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
-              <span>Orig ETA: <strong class="text-slate-200">${m.original_eta_min}m</strong></span>
-              <span>Safe ETA: <strong class="${m.safe_eta_min > m.original_eta_min ? 'text-amber-300' : 'text-emerald-300'}">${m.safe_eta_min}m</strong></span>
-            </div>
-            <div class="text-[11px] text-slate-400 truncate">${escapeHtml((m.waypoints || []).join(' → '))}</div>
+    function renderSuppliers() {
+      const box = document.getElementById('suppliers-list');
+      box.innerHTML = (appState.suppliers || []).map((s) => `
+        <div class="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 space-y-1">
+          <div class="text-xs font-semibold text-cyan-300 truncate">${esc(s.name)}</div>
+          <div class="text-[10px] text-slate-400">${esc(s.kind)} · ${s.lat}, ${s.lng}</div>
+          <div class="grid grid-cols-2 gap-1 text-[10px] text-slate-300">
+            <span>Med: <b>${s.stock['Medical Kits'] ?? 0}</b></span>
+            <span>Water: <b>${s.stock['Clean Water (L)'] ?? 0}</b></span>
           </div>
-        `;
-      }).join('');
+        </div>
+      `).join('');
     }
 
-    function renderStock() {
-      const box = document.getElementById('panel-stock');
-      const whCards = (worldState.warehouses || []).map((w) => `
-        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1">
-          <div class="text-xs font-semibold text-cyan-300">${escapeHtml(w.name)}</div>
-          ${Object.entries(w.stock).map(([k, v]) => `<div class="flex justify-between text-[11px]"><span class="text-slate-400">${escapeHtml(k)}</span><span class="font-mono text-slate-200">${v}</span></div>`).join('')}
+    function renderManifestsAndDisasters() {
+      const manifests = appState.manifests || [];
+      document.getElementById('cnt-manifests').textContent = manifests.length;
+      document.getElementById('panel-manifests').innerHTML = manifests.map((m) => `
+        <div class="rounded-xl bg-slate-950/75 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <div class="font-semibold text-white">${esc(m.order_id)} · ${esc(m.cargo)}</div>
+            <div class="text-[11px] text-slate-400">${esc(m.supplier_name)} → ${esc(m.shelter_name)}</div>
+          </div>
+          <div class="text-right font-mono text-[11px]">
+            <div class="text-cyan-300">${m.distance_km} km · ${m.duration_min}m</div>
+            <div class="${m.status === 'DELIVERED' ? 'text-emerald-300' : m.status === 'REROUTED' ? 'text-amber-300' : 'text-slate-300'}">${esc(m.status)}</div>
+          </div>
         </div>
-      `);
-      const campCards = (worldState.camps || []).map((c) => `
-        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1">
-          <div class="text-xs font-semibold text-rose-300">${escapeHtml(c.name)}</div>
-          ${Object.entries(c.deficits).map(([k, v]) => `<div class="flex justify-between text-[11px]"><span class="text-slate-400">Need ${escapeHtml(k)}</span><span class="font-mono ${v > 0 ? 'text-rose-300' : 'text-emerald-300'}">${v}</span></div>`).join('')}
+      `).join('') || '<div class="text-xs text-slate-400 py-4 text-center">No active missions.</div>';
+
+      const disasters = appState.global_disasters || [];
+      document.getElementById('cnt-disasters').textContent = disasters.length;
+      document.getElementById('panel-disasters').innerHTML = disasters.map((d) => `
+        <div class="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5 text-xs">
+          <div class="flex justify-between gap-2">
+            <span class="font-semibold text-rose-300">${esc(d.title)}</span>
+            <span class="text-[10px] font-mono text-slate-400">${esc(d.source)}</span>
+          </div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${esc(d.category)} · GPS: ${d.lat.toFixed(2)}, ${d.lng.toFixed(2)}</div>
         </div>
-      `);
-      box.innerHTML = [...whCards, ...campCards].join('');
+      `).join('') || '<div class="text-xs text-slate-400 py-4 text-center">No global events loaded.</div>';
     }
 
-    function renderLogs() {
-      const feed = document.getElementById('swarm-logs-feed');
-      const all = worldState.swarm_logs || [];
-      const filtered = logFilter === 'ALL' ? all : all.filter((l) => l.agent === logFilter);
-      document.getElementById('swarm-log-count').textContent = `${filtered.length} events`;
-
+    function renderFeed() {
+      const feed = document.getElementById('swarm-feed');
+      const all = appState.swarm_logs || [];
+      const filtered = logFilter === 'ALL' ? all : all.filter((l) => l.agent_name === logFilter);
+      document.getElementById('log-count').textContent = `${filtered.length} events`;
       const badges = {
-        HAZARD: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-        INVENTORY: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+        SENTINEL: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        SUPPLY: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
         ROUTING: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
         DISPATCH: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        SUPERVISOR: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
       };
-
       feed.innerHTML = [...filtered].reverse().map((l) => `
-        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${badges[l.agent] || 'bg-slate-800 text-slate-300 border-slate-700'}">[${escapeHtml(l.agent)}]</span>
-            <span class="text-[11px] font-mono text-slate-500">${escapeHtml(l.latency_ms)} ms · ${escapeHtml(l.timestamp)}</span>
+        <div class="rounded-xl bg-slate-950/75 border border-slate-800 p-3 space-y-1">
+          <div class="flex justify-between gap-1 text-[10px] font-mono">
+            <span class="px-2 py-0.5 rounded border ${badges[l.agent_name] || 'bg-slate-800 text-slate-300 border-slate-700'}">${esc(l.handoff)}</span>
+            <span class="text-slate-500">${esc(l.timestamp)}</span>
           </div>
-          <p class="text-xs text-slate-200 leading-relaxed">${escapeHtml(l.message)}</p>
+          <p class="text-xs text-slate-200 leading-relaxed">${esc(l.reasoning)}</p>
         </div>
       `).join('');
     }
 
     function renderAll() {
-      renderKPIs();
+      if (!appState) return;
+      renderHeaderAndSelectors();
+      renderSuppliers();
       renderMap();
-      renderManifests();
-      renderStock();
-      renderLogs();
+      renderManifestsAndDisasters();
+      renderFeed();
     }
 
-    function setCenterTab(tab) {
-      document.getElementById('panel-manifests').classList.toggle('hidden', tab !== 'manifests');
-      document.getElementById('panel-stock').classList.toggle('hidden', tab !== 'stock');
-      document.getElementById('tab-manifests').className = tab === 'manifests'
-        ? 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white border border-slate-700'
-        : 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white';
-      document.getElementById('tab-stock').className = tab === 'stock'
-        ? 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white border border-slate-700'
-        : 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white';
+    function setTab(t) {
+      document.getElementById('panel-manifests').classList.toggle('hidden', t !== 'manifests');
+      document.getElementById('panel-disasters').classList.toggle('hidden', t !== 'disasters');
+      document.getElementById('tab-manifests').className = t === 'manifests' ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white' : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400';
+      document.getElementById('tab-disasters').className = t === 'disasters' ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white' : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400';
     }
 
-    function setLogFilter(f) { logFilter = f; renderLogs(); }
+    function setFilter(f) { logFilter = f; renderFeed(); }
 
     async function fetchState() {
       const res = await fetch('/api/state');
-      worldState = await res.json();
+      appState = await res.json();
       renderAll();
     }
 
-    async function triggerHazard(scenario) {
-      const res = await fetch('/api/hazard/trigger', {
+    async function switchCity(cityKey) {
+      showToast(`Querying Overpass OSM & Open-Meteo for ${cityKey}...`, 'info');
+      const res = await fetch('/api/region/switch', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario, world_state: worldState }),
+        body: JSON.stringify({ city_key: cityKey }),
       });
-      const data = await res.json();
-      worldState = data.state;
+      appState = (await res.json()).state;
       renderAll();
-      showToast(scenario === 'clear_all' ? 'All hazards cleared.' : `Hazard active · Rerouted ${data.result.rerouted_trucks} convoy(s).`, scenario === 'clear_all' ? 'success' : 'error');
+      showToast(`Switched to ${appState.city.name}!`, 'success');
     }
 
-    async function submitDispatch(e) {
+    async function refreshWeather() {
+      const res = await fetch('/api/weather/refresh', { method: 'POST' });
+      appState = (await res.json()).state;
+      renderAll();
+      showToast('Live Open-Meteo telemetry refreshed.', 'success');
+    }
+
+    async function clearHazards() {
+      const res = await fetch('/api/hazards/clear', { method: 'POST' });
+      appState = (await res.json()).state;
+      renderAll();
+      showToast('Map hazards cleared.', 'success');
+    }
+
+    async function submitOrder(e) {
       e.preventDefault();
-      const res = await fetch('/api/dispatch/request', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          camp_id: document.getElementById('sel-camp').value,
-          item_type: document.getElementById('sel-item').value,
-          quantity: parseInt(document.getElementById('inp-qty').value, 10),
-          world_state: worldState,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showToast(data.detail || 'Dispatch failed', 'error');
-      worldState = data.state;
-      renderAll();
-      showToast(`Dispatched ${data.manifest.callsign}.`, 'success');
-    }
-
-    async function autoFulfill() {
-      const res = await fetch('/api/dispatch/auto-fulfill', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ world_state: worldState }),
-      });
-      const data = await res.json();
-      worldState = data.state;
-      renderAll();
-      showToast(`Auto-dispatched ${data.dispatched_count} convoy(s).`, 'success');
-    }
-
-    async function tickFleet() {
-      const res = await fetch('/api/fleet/tick', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ world_state: worldState }),
-      });
-      const data = await res.json();
-      worldState = data.state;
-      renderAll();
-    }
-
-    function toggleAutoPlay() {
-      autoPlay = !autoPlay;
-      document.getElementById('btn-autoplay').textContent = autoPlay ? '⏵ Auto: ON' : '⏸ Auto: OFF';
-    }
-
-    async function resetDemo() {
-      const res = await fetch('/api/reset-demo', { method: 'POST' });
-      const data = await res.json();
-      worldState = data.state;
-      renderAll();
-      showToast('Simulation reset.', 'info');
+      const btn = document.getElementById('btn-dispatch');
+      btn.disabled = true;
+      btn.textContent = 'Routing via ChromaDB + OSRM...';
+      try {
+        const res = await fetch('/api/orders', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            shelter_id: document.getElementById('ord-shelter').value,
+            supply_query: document.getElementById('ord-query').value,
+            item_type: document.getElementById('ord-item').value,
+            quantity: parseInt(document.getElementById('ord-qty').value, 10),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Order failed');
+        appState = data.state;
+        renderAll();
+        showToast(`Dispatched ${data.manifest.vehicle_id} (${data.manifest.distance_km} km)!`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Query ChromaDB & Dispatch OSRM';
+      }
     }
 
     document.addEventListener('DOMContentLoaded', () => {
       initMap();
       fetchState();
-      setInterval(() => {
-        if (autoPlay && worldState?.trucks?.some((t) => t.status === 'IN_TRANSIT' || t.status === 'REROUTED')) {
-          tickFleet();
-        }
-      }, 2200);
+      setInterval(fetchState, 2000);
     });
   </script>
 </body>
