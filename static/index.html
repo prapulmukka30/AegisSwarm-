@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PS 02: Emergency Logistics Swarm Command Center</title>
+  <title>PS 02: Emergency Logistics Swarm</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -23,59 +23,55 @@
   </script>
   <style>
     body {
-      background-color: #060913;
-      background-image:
-        radial-gradient(circle at 12% 10%, rgba(239, 68, 68, 0.12), transparent 36%),
-        radial-gradient(circle at 86% 14%, rgba(6, 182, 212, 0.14), transparent 38%),
-        radial-gradient(circle at 50% 92%, rgba(16, 185, 129, 0.12), transparent 40%);
-      color: #f1f5f9;
+      background-color: #060a14;
+      color: #e2e8f0;
     }
-    .glass-panel {
-      background: rgba(15, 23, 42, 0.88);
-      border: 1px solid rgba(56, 189, 248, 0.22);
-      backdrop-filter: blur(12px);
+    .panel {
+      background-color: #0d1424;
+      border: 1px solid #1e293b;
+      border-radius: 1rem;
     }
     .leaflet-container { background: #090e1c !important; font-family: 'Inter', sans-serif; }
-    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
-    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.45); border-radius: 9999px; }
+    .clean-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .clean-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
     @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-    .live-dot { animation: pulseDot 1.6s infinite ease-in-out; }
+    .live-dot { animation: pulseDot 1.8s infinite ease-in-out; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col font-sans antialiased">
 
-  <!-- Header -->
-  <header class="sticky top-0 z-30 border-b border-cyan-500/20 bg-slate-950/90 backdrop-blur-xl">
-    <div class="max-w-[1700px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+  <!-- Clean Top Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-800 bg-[#060a14]/95 backdrop-blur-md">
+    <div class="max-w-[1600px] mx-auto px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 via-amber-500 to-cyan-500 p-[2px] shadow-lg">
-          <div class="w-full h-full rounded-[10px] bg-slate-950 flex items-center justify-center text-lg">🛰️</div>
+        <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300 font-bold text-base">
+          🛰️
         </div>
         <div>
-          <h1 class="text-base sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-cyan-300 via-white to-rose-300 bg-clip-text text-transparent">
-            PS 02: Emergency Response &amp; Supply Chain Swarm
+          <h1 class="text-base sm:text-lg font-bold text-white tracking-tight">
+            Emergency Response &amp; Logistics Swarm
           </h1>
-          <p class="text-xs text-slate-300">
-            <span class="text-rose-300 font-semibold">Hazard</span> →
-            <span class="text-cyan-300 font-semibold">Inventory</span> →
-            <span class="text-violet-300 font-semibold">Dijkstra Safe-Route</span> →
-            <span class="text-emerald-300 font-semibold">Fleet Dispatch</span>
+          <p class="text-xs text-slate-400">
+            Hazard Monitor · Inventory Optimizer · Safe-Route Pathfinder · Fleet Coordinator
           </p>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-xs font-semibold">
-        <span class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200">
-          Hazards: <strong id="kpi-hazards" class="font-mono text-white">0</strong>
-        </span>
-        <span class="px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200">
-          In Transit: <strong id="kpi-transit" class="font-mono text-white">0</strong>
-        </span>
-        <span class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">
-          Delivered: <strong id="kpi-delivered" class="font-mono text-white">0</strong>
-        </span>
-        <button onclick="resetDemo()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition">
-          ↺ Reset Simulation
+      <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium">
+        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-rose-300">
+          <span>Hazards</span>
+          <strong id="kpi-hazards" class="font-mono text-white">0</strong>
+        </div>
+        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-amber-300">
+          <span>In Transit</span>
+          <strong id="kpi-transit" class="font-mono text-white">0</strong>
+        </div>
+        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300">
+          <span>Delivered</span>
+          <strong id="kpi-delivered" class="font-mono text-white">0</strong>
+        </div>
+        <button onclick="resetDemo()" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+          ↺ Reset
         </button>
       </div>
     </div>
@@ -83,48 +79,48 @@
 
   <div id="toast-box" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
 
-  <!-- 3-Panel Tactical Command Center -->
-  <main class="flex-1 max-w-[1700px] w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+  <!-- Clean 3-Column Layout -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-5 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
-    <!-- LEFT PANEL: Crisis Simulation & Relief Request Controls -->
-    <section class="lg:col-span-4 xl:col-span-3 space-y-4">
-      <!-- One-Click Disaster Triggers -->
-      <div class="glass-panel rounded-2xl p-4 border-t-4 border-t-rose-500 space-y-3">
+    <!-- LEFT COLUMN: Controls -->
+    <section class="lg:col-span-4 xl:col-span-3 space-y-5">
+      <!-- Disaster Triggers -->
+      <div class="panel p-5 space-y-3.5">
         <div>
-          <h2 class="text-xs font-extrabold uppercase tracking-wider text-rose-200">1. One-Click Disaster Triggers</h2>
-          <p class="text-xs text-slate-300 mt-0.5">Blocks roads &amp; forces live mid-transit reroutes</p>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Disaster Simulation</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Block corridors and trigger live rerouting</p>
         </div>
         <div class="space-y-2">
           <button onclick="triggerHazard('flash_flood_bridge')"
-            class="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white shadow-lg transition text-left flex items-center justify-between">
-            <span>🌊 Trigger Flash Flood (Block Main Bridge)</span>
-            <span class="font-mono text-[10px] bg-black/30 px-1.5 py-0.5 rounded">CRITICAL</span>
+            class="w-full py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-rose-600/90 hover:bg-rose-500 text-white transition flex items-center justify-between">
+            <span>🌊 Flash Flood (Main Bridge)</span>
+            <span class="text-[10px] font-mono bg-black/25 px-1.5 py-0.5 rounded">CRITICAL</span>
           </button>
           <button onclick="triggerHazard('landslide_north')"
-            class="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white shadow-lg transition text-left flex items-center justify-between">
-            <span>⛰️ Trigger Landslide (Block North Ridge)</span>
-            <span class="font-mono text-[10px] bg-black/30 px-1.5 py-0.5 rounded">HIGH</span>
+            class="w-full py-2.5 px-3.5 rounded-xl text-xs font-semibold bg-amber-600/90 hover:bg-amber-500 text-white transition flex items-center justify-between">
+            <span>⛰️ Landslide (North Ridge)</span>
+            <span class="text-[10px] font-mono bg-black/25 px-1.5 py-0.5 rounded">HIGH</span>
           </button>
           <button onclick="triggerHazard('clear_all')"
-            class="w-full py-2 px-3 rounded-xl text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 transition">
-            ✅ Clear All Hazards &amp; Reopen Roads
+            class="w-full py-2 px-3.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 transition">
+            ✓ Clear All Hazards
           </button>
         </div>
       </div>
 
-      <!-- Relief Request Form -->
-      <div class="glass-panel rounded-2xl p-4 border-t-4 border-t-cyan-400 space-y-3">
+      <!-- Relief Dispatch Form -->
+      <div class="panel p-5 space-y-4">
         <div class="flex items-center justify-between">
-          <h2 class="text-xs font-extrabold uppercase tracking-wider text-cyan-200">2. Dispatch Relief Supply</h2>
-          <button onclick="autoFulfill()" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white transition">
-            ⚡ Auto-Fulfill All
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Relief Dispatch</h2>
+          <button onclick="autoFulfill()" class="text-xs font-medium text-cyan-300 hover:text-cyan-200 transition">
+            ⚡ Auto-Fulfill
           </button>
         </div>
 
         <form onsubmit="submitDispatch(event)" class="space-y-3">
           <div>
-            <label for="sel-camp" class="block text-xs font-semibold text-slate-200 mb-1">Relief Camp / Shelter</label>
-            <select id="sel-camp" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white">
+            <label for="sel-camp" class="block text-xs text-slate-400 mb-1">Destination Camp</label>
+            <select id="sel-camp" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500">
               <option value="camp-river">Riverside Shelter (CRITICAL)</option>
               <option value="camp-east">Eastside High School (HIGH)</option>
               <option value="camp-north">North Ridge Camp (HIGH)</option>
@@ -133,8 +129,8 @@
           </div>
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label for="sel-item" class="block text-xs font-semibold text-slate-200 mb-1">Supply Item</label>
-              <select id="sel-item" class="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">
+              <label for="sel-item" class="block text-xs text-slate-400 mb-1">Supply Item</label>
+              <select id="sel-item" class="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500">
                 <option value="Medical Kits">Medical Kits</option>
                 <option value="Clean Water (L)">Clean Water (L)</option>
                 <option value="Food Rations">Food Rations</option>
@@ -142,89 +138,84 @@
               </select>
             </div>
             <div>
-              <label for="inp-qty" class="block text-xs font-semibold text-slate-200 mb-1">Quantity</label>
+              <label for="inp-qty" class="block text-xs text-slate-400 mb-1">Quantity</label>
               <input id="inp-qty" type="number" min="1" max="1000" value="30"
-                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" />
+                class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500" />
             </div>
           </div>
           <button type="submit"
-            class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 shadow-lg transition">
-            🚚 Optimize &amp; Dispatch Convoy
+            class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition">
+            Dispatch Supply Convoy
           </button>
         </form>
 
-        <!-- Fleet Movement Controls -->
-        <div class="pt-2 border-t border-slate-800 flex items-center gap-2">
-          <button onclick="tickFleet()" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-cyan-200 border border-cyan-500/30 transition">
-            ▶ Step Fleet (+1 Node)
+        <div class="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2">
+          <button onclick="tickFleet()" class="py-2 px-3 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+            ▶ Step +1
           </button>
-          <button id="btn-autoplay" onclick="toggleAutoPlay()" class="flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 transition">
-            ⏵ Auto-Drive: ON
+          <button id="btn-autoplay" onclick="toggleAutoPlay()" class="py-2 px-3 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
+            ⏵ Auto: ON
           </button>
         </div>
       </div>
     </section>
 
-    <!-- CENTER PANEL: Interactive Crisis Map + Manifests / Warehouses -->
-    <section class="lg:col-span-8 xl:col-span-5 space-y-4">
-      <!-- Live Map Card -->
-      <div class="glass-panel rounded-2xl overflow-hidden border-t-4 border-t-violet-400">
-        <div class="px-4 py-2.5 bg-slate-950/80 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+    <!-- CENTER COLUMN: Map & Manifests -->
+    <section class="lg:col-span-8 xl:col-span-5 space-y-5">
+      <div class="panel overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 live-dot"></span>
-            <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Live Crisis Telemetry Map</h2>
+            <span class="w-2 h-2 rounded-full bg-cyan-400 live-dot"></span>
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Live Crisis Map</h2>
           </div>
-          <div class="flex items-center gap-3 text-[11px] font-medium">
-            <span class="text-cyan-300">■ Warehouse</span>
-            <span class="text-rose-300">▲ Camp</span>
-            <span class="text-amber-300">🚚 Truck</span>
-            <span class="text-red-400">▬ Blocked</span>
-            <button id="btn-map-mode" onclick="toggleMapMode()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-200 border border-slate-700">
-              📡 Tactical SVG
+          <div class="flex items-center gap-3 text-[11px] text-slate-400">
+            <span><span class="text-sky-400">■</span> Warehouse</span>
+            <span><span class="text-rose-400">●</span> Camp</span>
+            <span><span class="text-amber-400">🚚</span> Truck</span>
+            <button id="btn-map-mode" onclick="toggleMapMode()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+              Tactical SVG
             </button>
           </div>
         </div>
-        <div id="crisis-map" class="w-full h-[350px] sm:h-[390px] z-10"></div>
-        <svg id="svg-map" viewBox="0 0 800 420" class="hidden w-full h-[350px] sm:h-[390px] bg-[#070c18]"></svg>
+        <div id="crisis-map" class="w-full h-[360px] z-10"></div>
+        <svg id="svg-map" viewBox="0 0 800 420" class="hidden w-full h-[360px] bg-[#090e1c]"></svg>
       </div>
 
-      <!-- Manifests & Regional Stock Tabs -->
-      <div class="glass-panel rounded-2xl p-4 space-y-3">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <div class="flex gap-1.5">
-            <button id="tab-manifests" onclick="setCenterTab('manifests')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white">
-              Dispatch Manifests (<span id="cnt-manifests">0</span>)
-            </button>
-            <button id="tab-stock" onclick="setCenterTab('stock')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800">
-              Warehouses &amp; Camps
-            </button>
-          </div>
+      <!-- Manifests & Inventory -->
+      <div class="panel p-5 space-y-3.5">
+        <div class="flex items-center gap-2 border-b border-slate-800 pb-3">
+          <button id="tab-manifests" onclick="setCenterTab('manifests')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white border border-slate-700">
+            Manifests (<span id="cnt-manifests">0</span>)
+          </button>
+          <button id="tab-stock" onclick="setCenterTab('stock')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">
+            Warehouses &amp; Camps
+          </button>
         </div>
 
-        <div id="panel-manifests" class="space-y-2.5 max-h-[300px] overflow-y-auto pr-1 scrollbar-thin"></div>
-        <div id="panel-stock" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[300px] overflow-y-auto pr-1 scrollbar-thin"></div>
+        <div id="panel-manifests" class="space-y-2.5 max-h-[290px] overflow-y-auto pr-1 clean-scroll"></div>
+        <div id="panel-stock" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[290px] overflow-y-auto pr-1 clean-scroll"></div>
       </div>
     </section>
 
-    <!-- RIGHT PANEL: Live Multi-Agent Swarm Trace Console -->
-    <section class="lg:col-span-12 xl:col-span-4 glass-panel rounded-2xl overflow-hidden border-t-4 border-t-emerald-400 flex flex-col xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)]">
-      <div class="px-4 py-3 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between">
+    <!-- RIGHT COLUMN: Swarm Trace -->
+    <section class="lg:col-span-12 xl:col-span-4 panel overflow-hidden flex flex-col xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)]">
+      <div class="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 live-dot"></span>
-          <h2 class="text-xs font-extrabold uppercase tracking-wider text-white">Live Swarm Trace Console</h2>
+          <span class="w-2 h-2 rounded-full bg-emerald-400 live-dot"></span>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Swarm Decision Trace</h2>
         </div>
-        <span id="swarm-log-count" class="text-xs font-mono text-cyan-200 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">0 events</span>
+        <span id="swarm-log-count" class="text-[11px] font-mono text-slate-400">0 events</span>
       </div>
 
-      <div class="px-3 py-2 bg-slate-950/70 border-b border-slate-800 flex flex-wrap gap-1.5">
-        <button onclick="setLogFilter('ALL')" class="px-2 py-1 rounded text-[11px] font-mono font-bold bg-slate-700 text-white">ALL</button>
-        <button onclick="setLogFilter('HAZARD')" class="px-2 py-1 rounded text-[11px] font-mono font-bold text-rose-200 hover:bg-rose-500/20">[HAZARD]</button>
-        <button onclick="setLogFilter('INVENTORY')" class="px-2 py-1 rounded text-[11px] font-mono font-bold text-cyan-200 hover:bg-cyan-500/20">[INVENTORY]</button>
-        <button onclick="setLogFilter('ROUTING')" class="px-2 py-1 rounded text-[11px] font-mono font-bold text-violet-200 hover:bg-violet-500/20">[ROUTING]</button>
-        <button onclick="setLogFilter('DISPATCH')" class="px-2 py-1 rounded text-[11px] font-mono font-bold text-emerald-200 hover:bg-emerald-500/20">[DISPATCH]</button>
+      <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap gap-1.5">
+        <button onclick="setLogFilter('ALL')" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 text-white">All</button>
+        <button onclick="setLogFilter('HAZARD')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-rose-300 hover:bg-rose-500/10">Hazard</button>
+        <button onclick="setLogFilter('INVENTORY')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/10">Inventory</button>
+        <button onclick="setLogFilter('ROUTING')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-violet-300 hover:bg-violet-500/10">Routing</button>
+        <button onclick="setLogFilter('DISPATCH')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/10">Dispatch</button>
       </div>
 
-      <div id="swarm-logs-feed" class="p-3 bg-[#060a15] space-y-2.5 overflow-y-auto min-h-[360px] max-h-[680px] xl:flex-1 font-mono text-xs scrollbar-thin"></div>
+      <div id="swarm-logs-feed" class="p-4 space-y-2.5 overflow-y-auto min-h-[360px] max-h-[680px] xl:flex-1 clean-scroll"></div>
     </section>
 
   </main>
@@ -234,9 +225,8 @@
     let map = null;
     let mapLayerGroup = null;
     let autoPlay = true;
-    let autoTimer = null;
     let logFilter = 'ALL';
-    let centerTab = 'manifests';
+    let mapMode = 'leaflet';
 
     function escapeHtml(s) {
       return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -244,23 +234,21 @@
 
     function showToast(msg, type = 'info') {
       const box = document.getElementById('toast-box');
-      const cls = type === 'error' ? 'bg-rose-950 border-rose-400 text-rose-100'
-        : type === 'success' ? 'bg-emerald-950 border-emerald-400 text-emerald-100'
-        : 'bg-slate-900 border-cyan-400 text-cyan-100';
+      const cls = type === 'error' ? 'bg-rose-950 border-rose-500/60 text-rose-100'
+        : type === 'success' ? 'bg-emerald-950 border-emerald-500/60 text-emerald-100'
+        : 'bg-slate-900 border-slate-700 text-slate-100';
       const el = document.createElement('div');
-      el.className = `px-4 py-2.5 rounded-xl border text-xs font-semibold shadow-2xl ${cls}`;
+      el.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl ${cls}`;
       el.textContent = msg;
       box.appendChild(el);
-      setTimeout(() => el.remove(), 3200);
+      setTimeout(() => el.remove(), 3000);
     }
-
-    let mapMode = 'leaflet';
 
     function toggleMapMode() {
       mapMode = mapMode === 'leaflet' ? 'svg' : 'leaflet';
       document.getElementById('crisis-map').classList.toggle('hidden', mapMode === 'svg');
       document.getElementById('svg-map').classList.toggle('hidden', mapMode !== 'svg');
-      document.getElementById('btn-map-mode').textContent = mapMode === 'svg' ? '🗺️ Leaflet Map' : '📡 Tactical SVG';
+      document.getElementById('btn-map-mode').textContent = mapMode === 'svg' ? 'Leaflet Map' : 'Tactical SVG';
       if (mapMode === 'leaflet' && map) setTimeout(() => map.invalidateSize(), 50);
       renderMap();
     }
@@ -283,50 +271,41 @@
     function renderSvgMap() {
       const svg = document.getElementById('svg-map');
       if (!svg || !worldState) return;
-      const proj = (lat, lng) => {
-        const x = 60 + ((lng - 78.410) / 0.092) * 680;
-        const y = 370 - ((lat - 17.392) / 0.078) * 320;
-        return [x, y];
-      };
+      const proj = (lat, lng) => [60 + ((lng - 78.410) / 0.092) * 680, 370 - ((lat - 17.392) / 0.078) * 320];
       const nodeMap = {};
       (worldState.road_nodes || []).forEach((n) => { nodeMap[n.id] = n; });
-      let out = `<defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.7"/></pattern></defs><rect width="800" height="420" fill="url(#grid)"/>`;
+      let out = `<defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.6"/></pattern></defs><rect width="800" height="420" fill="url(#grid)"/>`;
 
       (worldState.hazard_zones || []).forEach((h) => {
         const pts = h.polygon.map(([la, ln]) => proj(la, ln).join(',')).join(' ');
-        out += `<polygon points="${pts}" fill="rgba(239,68,68,0.28)" stroke="#ef4444" stroke-width="2"/>`;
+        out += `<polygon points="${pts}" fill="rgba(244,63,94,0.24)" stroke="#f43f5e" stroke-width="2"/>`;
       });
-
       (worldState.road_edges || []).forEach((e) => {
         const a = nodeMap[e.from], b = nodeMap[e.to];
         if (!a || !b) return;
         const [x1, y1] = proj(a.lat, a.lng), [x2, y2] = proj(b.lat, b.lng);
         const blk = e.status === 'BLOCKED';
-        out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${blk ? '#f43f5e' : '#334155'}" stroke-width="${blk ? 4.5 : 2.5}" ${blk ? 'stroke-dasharray="8 6"' : ''}/>`;
+        out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${blk ? '#f43f5e' : '#334155'}" stroke-width="${blk ? 4 : 2.5}" ${blk ? 'stroke-dasharray="7 5"' : ''}/>`;
       });
-
       (worldState.trucks || []).forEach((t) => {
         if ((t.status === 'IN_TRANSIT' || t.status === 'REROUTED') && t.path_coords?.length) {
           const pts = t.path_coords.map(([la, ln]) => proj(la, ln).join(',')).join(' ');
-          out += `<polyline points="${pts}" fill="none" stroke="${t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee'}" stroke-width="4"/>`;
+          out += `<polyline points="${pts}" fill="none" stroke="${t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee'}" stroke-width="3.5"/>`;
         }
       });
-
       (worldState.warehouses || []).forEach((w) => {
         const [x, y] = proj(w.lat, w.lng);
-        out += `<rect x="${x - 8}" y="${y - 8}" width="16" height="16" rx="3" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="2"/><text x="${x}" y="${y + 22}" fill="#7dd3fc" font-size="11" font-weight="bold" text-anchor="middle">${escapeHtml(w.name)}</text>`;
+        out += `<rect x="${x - 7}" y="${y - 7}" width="14" height="14" rx="3" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.8"/><text x="${x}" y="${y + 20}" fill="#94a3b8" font-size="11" text-anchor="middle">${escapeHtml(w.name)}</text>`;
       });
-
       (worldState.camps || []).forEach((c) => {
         const [x, y] = proj(c.lat, c.lng);
-        out += `<circle cx="${x}" cy="${y}" r="8" fill="#f43f5e" stroke="#ffe4e6" stroke-width="2"/><text x="${x}" y="${y + 22}" fill="#fda4af" font-size="11" font-weight="bold" text-anchor="middle">${escapeHtml(c.name)}</text>`;
+        out += `<circle cx="${x}" cy="${y}" r="7" fill="#f43f5e" stroke="#ffe4e6" stroke-width="1.8"/><text x="${x}" y="${y + 20}" fill="#cbd5e1" font-size="11" text-anchor="middle">${escapeHtml(c.name)}</text>`;
       });
-
       (worldState.trucks || []).forEach((t) => {
         if (t.status === 'IDLE') return;
         const [x, y] = proj(t.lat, t.lng);
         const col = t.status === 'DELIVERED' ? '#10b981' : t.status === 'REROUTED' ? '#f59e0b' : '#38bdf8';
-        out += `<rect x="${x - 28}" y="${y - 11}" width="56" height="22" rx="11" fill="${col}" stroke="#fff" stroke-width="1.5"/><text x="${x}" y="${y + 4}" fill="#020617" font-size="10" font-weight="bold" text-anchor="middle">🚚 ${escapeHtml(t.id)}</text>`;
+        out += `<rect x="${x - 26}" y="${y - 10}" width="52" height="20" rx="10" fill="${col}" stroke="#fff" stroke-width="1.5"/><text x="${x}" y="${y + 4}" fill="#020617" font-size="10" font-weight="bold" text-anchor="middle">${escapeHtml(t.id)}</text>`;
       });
       svg.innerHTML = out;
     }
@@ -338,91 +317,65 @@
       const nodeMap = {};
       (worldState.road_nodes || []).forEach((n) => { nodeMap[n.id] = n; });
 
-      // 1. Road Edges
       (worldState.road_edges || []).forEach((e) => {
-        const a = nodeMap[e.from];
-        const b = nodeMap[e.to];
+        const a = nodeMap[e.from], b = nodeMap[e.to];
         if (!a || !b) return;
         const isBlocked = e.status === 'BLOCKED';
         L.polyline([[a.lat, a.lng], [b.lat, b.lng]], {
           color: isBlocked ? '#f43f5e' : '#334155',
-          weight: isBlocked ? 5 : 3,
-          dashArray: isBlocked ? '8 6' : null,
-          opacity: isBlocked ? 0.95 : 0.8,
+          weight: isBlocked ? 4.5 : 2.5,
+          dashArray: isBlocked ? '7 5' : null,
+          opacity: isBlocked ? 0.95 : 0.75,
         }).bindTooltip(`${e.name} (${e.distance_km} km) · ${e.status}`).addTo(mapLayerGroup);
       });
 
-      // 2. Hazard Polygons
       (worldState.hazard_zones || []).forEach((h) => {
-        L.polygon(h.polygon, {
-          color: '#ef4444',
-          fillColor: '#ef4444',
-          fillOpacity: 0.32,
-          weight: 2,
-        }).bindPopup(`<strong>⚠️ ${escapeHtml(h.title)}</strong><br/>Severity: ${escapeHtml(h.severity)}`).addTo(mapLayerGroup);
+        L.polygon(h.polygon, { color: '#f43f5e', fillColor: '#f43f5e', fillOpacity: 0.28, weight: 2 })
+          .bindPopup(`<strong>${escapeHtml(h.title)}</strong> (${escapeHtml(h.severity)})`).addTo(mapLayerGroup);
       });
 
-      // 3. Active Truck Routes
       (worldState.trucks || []).forEach((t) => {
         if ((t.status === 'IN_TRANSIT' || t.status === 'REROUTED') && t.path_coords?.length) {
-          L.polyline(t.path_coords, {
-            color: t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee',
-            weight: 4,
-            opacity: 0.95,
-          }).addTo(mapLayerGroup);
+          L.polyline(t.path_coords, { color: t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee', weight: 3.5, opacity: 0.95 }).addTo(mapLayerGroup);
         }
       });
 
-      // 4. Warehouses
       (worldState.warehouses || []).forEach((w) => {
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:#0ea5e9;border:2px solid #e0f2fe;width:18px;height:18px;border-radius:4px;box-shadow:0 0 10px #0ea5e9;"></div>`,
-          iconSize: [18, 18],
-          iconAnchor: [9, 9],
+          html: `<div style="background:#0ea5e9;border:2px solid #e0f2fe;width:14px;height:14px;border-radius:3px;"></div>`,
+          iconSize: [14, 14], iconAnchor: [7, 7],
         });
         const stockHtml = Object.entries(w.stock).map(([k, v]) => `${k}: <b>${v}</b>`).join('<br/>');
-        L.marker([w.lat, w.lng], { icon })
-          .bindPopup(`<b>🏭 ${escapeHtml(w.name)}</b><br/>${stockHtml}`)
-          .addTo(mapLayerGroup);
+        L.marker([w.lat, w.lng], { icon }).bindPopup(`<b>${escapeHtml(w.name)}</b><br/>${stockHtml}`).addTo(mapLayerGroup);
       });
 
-      // 5. Relief Camps
       (worldState.camps || []).forEach((c) => {
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:#f43f5e;border:2px solid #ffe4e6;width:18px;height:18px;border-radius:9999px;box-shadow:0 0 12px #f43f5e;"></div>`,
-          iconSize: [18, 18],
-          iconAnchor: [9, 9],
+          html: `<div style="background:#f43f5e;border:2px solid #ffe4e6;width:14px;height:14px;border-radius:9999px;"></div>`,
+          iconSize: [14, 14], iconAnchor: [7, 7],
         });
         const defHtml = Object.entries(c.deficits).map(([k, v]) => `${k}: <b>${v}</b>`).join('<br/>');
-        L.marker([c.lat, c.lng], { icon })
-          .bindPopup(`<b>⛺ ${escapeHtml(c.name)} (${escapeHtml(c.urgency)})</b><br/><u>Deficits:</u><br/>${defHtml}`)
-          .addTo(mapLayerGroup);
+        L.marker([c.lat, c.lng], { icon }).bindPopup(`<b>${escapeHtml(c.name)}</b><br/>${defHtml}`).addTo(mapLayerGroup);
       });
 
-      // 6. Trucks
       (worldState.trucks || []).forEach((t) => {
         if (t.status === 'IDLE') return;
         const color = t.status === 'DELIVERED' ? '#10b981' : t.status === 'REROUTED' ? '#f59e0b' : '#38bdf8';
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:${color};color:#020617;font-weight:800;font-size:11px;padding:2px 6px;border-radius:999px;border:2px solid #fff;white-space:nowrap;box-shadow:0 0 12px ${color};">🚚 ${escapeHtml(t.id)}</div>`,
-          iconSize: [68, 22],
-          iconAnchor: [34, 11],
+          html: `<div style="background:${color};color:#020617;font-weight:700;font-size:10px;padding:2px 7px;border-radius:999px;border:1.5px solid #fff;white-space:nowrap;">🚚 ${escapeHtml(t.id)}</div>`,
+          iconSize: [60, 20], iconAnchor: [30, 10],
         });
-        L.marker([t.lat, t.lng], { icon })
-          .bindPopup(`<b>${escapeHtml(t.callsign)} (${escapeHtml(t.status)})</b><br/>Cargo: ${escapeHtml(t.cargo)}<br/>Safe ETA: ${t.safe_eta_min} min`)
-          .addTo(mapLayerGroup);
+        L.marker([t.lat, t.lng], { icon }).bindPopup(`<b>${escapeHtml(t.callsign)}</b> · ${escapeHtml(t.cargo)}<br/>Safe ETA: ${t.safe_eta_min}m`).addTo(mapLayerGroup);
       });
     }
 
     function renderKPIs() {
       document.getElementById('kpi-hazards').textContent = (worldState.hazard_zones || []).length;
-      const inTransit = (worldState.trucks || []).filter((t) => t.status === 'IN_TRANSIT' || t.status === 'REROUTED').length;
-      const delivered = (worldState.manifests || []).filter((m) => m.status === 'DELIVERED').length;
-      document.getElementById('kpi-transit').textContent = inTransit;
-      document.getElementById('kpi-delivered').textContent = delivered;
+      document.getElementById('kpi-transit').textContent = (worldState.trucks || []).filter((t) => t.status === 'IN_TRANSIT' || t.status === 'REROUTED').length;
+      document.getElementById('kpi-delivered').textContent = (worldState.manifests || []).filter((m) => m.status === 'DELIVERED').length;
       document.getElementById('cnt-manifests').textContent = (worldState.manifests || []).length;
     }
 
@@ -430,31 +383,27 @@
       const box = document.getElementById('panel-manifests');
       const manifests = worldState.manifests || [];
       if (!manifests.length) {
-        box.innerHTML = '<div class="text-xs text-slate-400 text-center py-6">No dispatches yet.</div>';
+        box.innerHTML = '<div class="text-xs text-slate-400 text-center py-6">No active manifests.</div>';
         return;
       }
       box.innerHTML = manifests.map((m) => {
         const badge = m.status === 'DELIVERED'
-          ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           : m.status === 'REROUTED'
-            ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
-            : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50';
-        const etaChanged = m.safe_eta_min > m.original_eta_min;
+            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+            : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
         return `
-          <div class="rounded-xl bg-slate-950/90 border border-slate-800 p-3 space-y-1.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-bold text-white">${escapeHtml(m.callsign)} · ${escapeHtml(m.quantity)}x ${escapeHtml(m.item_type)}</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${badge}">${escapeHtml(m.status)}</span>
+          <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-white">${escapeHtml(m.callsign)} · ${escapeHtml(m.quantity)}× ${escapeHtml(m.item_type)}</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${badge}">${escapeHtml(m.status)}</span>
             </div>
-            <div class="text-xs text-slate-300">
-              ${escapeHtml(m.warehouse_name)} → <strong class="text-white">${escapeHtml(m.camp_name)}</strong>
+            <div class="text-xs text-slate-300">${escapeHtml(m.warehouse_name)} → <span class="text-white font-medium">${escapeHtml(m.camp_name)}</span></div>
+            <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
+              <span>Orig ETA: <strong class="text-slate-200">${m.original_eta_min}m</strong></span>
+              <span>Safe ETA: <strong class="${m.safe_eta_min > m.original_eta_min ? 'text-amber-300' : 'text-emerald-300'}">${m.safe_eta_min}m</strong></span>
             </div>
-            <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
-              <span class="text-slate-400">Orig ETA: <strong class="text-slate-200">${m.original_eta_min}m</strong></span>
-              <span class="${etaChanged ? 'text-amber-300' : 'text-emerald-300'}">Safe ETA: <strong>${m.safe_eta_min}m</strong></span>
-              <span class="text-slate-400">${escapeHtml(m.detour_note)}</span>
-            </div>
-            <div class="text-[11px] text-cyan-200/80 font-mono truncate">Route: ${escapeHtml((m.waypoints || []).join(' → '))}</div>
+            <div class="text-[11px] text-slate-400 truncate">${escapeHtml((m.waypoints || []).join(' → '))}</div>
           </div>
         `;
       }).join('');
@@ -463,15 +412,15 @@
     function renderStock() {
       const box = document.getElementById('panel-stock');
       const whCards = (worldState.warehouses || []).map((w) => `
-        <div class="rounded-xl bg-slate-950 border border-cyan-500/30 p-3 space-y-1">
-          <div class="text-xs font-bold text-cyan-300">🏭 ${escapeHtml(w.name)}</div>
-          ${Object.entries(w.stock).map(([k, v]) => `<div class="flex justify-between text-[11px]"><span class="text-slate-300">${escapeHtml(k)}</span><span class="font-mono font-bold text-white">${v}</span></div>`).join('')}
+        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1">
+          <div class="text-xs font-semibold text-cyan-300">${escapeHtml(w.name)}</div>
+          ${Object.entries(w.stock).map(([k, v]) => `<div class="flex justify-between text-[11px]"><span class="text-slate-400">${escapeHtml(k)}</span><span class="font-mono text-slate-200">${v}</span></div>`).join('')}
         </div>
       `);
       const campCards = (worldState.camps || []).map((c) => `
-        <div class="rounded-xl bg-slate-950 border border-rose-500/30 p-3 space-y-1">
-          <div class="text-xs font-bold text-rose-300">⛺ ${escapeHtml(c.name)} (${escapeHtml(c.urgency)})</div>
-          ${Object.entries(c.deficits).map(([k, v]) => `<div class="flex justify-between text-[11px]"><span class="text-slate-300">Need ${escapeHtml(k)}</span><span class="font-mono font-bold ${v > 0 ? 'text-rose-300' : 'text-emerald-300'}">${v}</span></div>`).join('')}
+        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1">
+          <div class="text-xs font-semibold text-rose-300">${escapeHtml(c.name)}</div>
+          ${Object.entries(c.deficits).map(([k, v]) => `<div class="flex justify-between text-[11px]"><span class="text-slate-400">Need ${escapeHtml(k)}</span><span class="font-mono ${v > 0 ? 'text-rose-300' : 'text-emerald-300'}">${v}</span></div>`).join('')}
         </div>
       `);
       box.innerHTML = [...whCards, ...campCards].join('');
@@ -483,27 +432,22 @@
       const filtered = logFilter === 'ALL' ? all : all.filter((l) => l.agent === logFilter);
       document.getElementById('swarm-log-count').textContent = `${filtered.length} events`;
 
-      const styles = {
-        HAZARD: 'bg-rose-500/20 text-rose-200 border-rose-400/50 border-l-rose-400',
-        INVENTORY: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 border-l-cyan-400',
-        ROUTING: 'bg-violet-500/20 text-violet-200 border-violet-400/50 border-l-violet-400',
-        DISPATCH: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 border-l-emerald-400',
+      const badges = {
+        HAZARD: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        INVENTORY: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+        ROUTING: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+        DISPATCH: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
       };
 
-      feed.innerHTML = [...filtered].reverse().map((l) => {
-        const cls = styles[l.agent] || 'bg-slate-800 text-slate-200 border-slate-600 border-l-slate-400';
-        const borderCls = cls.split(' ').find((c) => c.startsWith('border-l-')) || 'border-l-slate-400';
-        const badgeCls = cls.replace(borderCls, '');
-        return `
-          <div class="rounded-xl bg-slate-900/90 border border-slate-800 border-l-4 ${borderCls} p-2.5 space-y-1">
-            <div class="flex items-center justify-between gap-1.5">
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeCls}">[${escapeHtml(l.agent)}] ${escapeHtml(l.action)}</span>
-              <span class="text-[10px] text-slate-400">${escapeHtml(l.latency_ms)} ms · ${escapeHtml(l.timestamp)}</span>
-            </div>
-            <p class="text-xs text-slate-100 font-sans leading-relaxed">${escapeHtml(l.message)}</p>
+      feed.innerHTML = [...filtered].reverse().map((l) => `
+        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${badges[l.agent] || 'bg-slate-800 text-slate-300 border-slate-700'}">[${escapeHtml(l.agent)}]</span>
+            <span class="text-[11px] font-mono text-slate-500">${escapeHtml(l.latency_ms)} ms · ${escapeHtml(l.timestamp)}</span>
           </div>
-        `;
-      }).join('');
+          <p class="text-xs text-slate-200 leading-relaxed">${escapeHtml(l.message)}</p>
+        </div>
+      `).join('');
     }
 
     function renderAll() {
@@ -515,17 +459,17 @@
     }
 
     function setCenterTab(tab) {
-      centerTab = tab;
       document.getElementById('panel-manifests').classList.toggle('hidden', tab !== 'manifests');
       document.getElementById('panel-stock').classList.toggle('hidden', tab !== 'stock');
-      document.getElementById('tab-manifests').className = tab === 'manifests' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800';
-      document.getElementById('tab-stock').className = tab === 'stock' ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-600 text-white' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800';
+      document.getElementById('tab-manifests').className = tab === 'manifests'
+        ? 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white border border-slate-700'
+        : 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white';
+      document.getElementById('tab-stock').className = tab === 'stock'
+        ? 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-white border border-slate-700'
+        : 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white';
     }
 
-    function setLogFilter(f) {
-      logFilter = f;
-      renderLogs();
-    }
+    function setLogFilter(f) { logFilter = f; renderLogs(); }
 
     async function fetchState() {
       const res = await fetch('/api/state');
@@ -535,22 +479,19 @@
 
     async function triggerHazard(scenario) {
       const res = await fetch('/api/hazard/trigger', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scenario }),
       });
       const data = await res.json();
       worldState = data.state;
       renderAll();
-      if (scenario === 'clear_all') showToast('All hazards cleared!', 'success');
-      else showToast(`Hazard active! Rerouted ${data.result.rerouted_trucks} convoy(s).`, 'error');
+      showToast(scenario === 'clear_all' ? 'All hazards cleared.' : `Hazard active · Rerouted ${data.result.rerouted_trucks} convoy(s).`, scenario === 'clear_all' ? 'success' : 'error');
     }
 
     async function submitDispatch(e) {
       e.preventDefault();
       const res = await fetch('/api/dispatch/request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           camp_id: document.getElementById('sel-camp').value,
           item_type: document.getElementById('sel-item').value,
@@ -561,7 +502,7 @@
       if (!res.ok) return showToast(data.detail || 'Dispatch failed', 'error');
       worldState = data.state;
       renderAll();
-      showToast(`Dispatched ${data.manifest.callsign}!`, 'success');
+      showToast(`Dispatched ${data.manifest.callsign}.`, 'success');
     }
 
     async function autoFulfill() {
@@ -569,7 +510,7 @@
       const data = await res.json();
       worldState = data.state;
       renderAll();
-      showToast(`Auto-dispatched ${data.dispatched_count} convoy(s)!`, 'success');
+      showToast(`Auto-dispatched ${data.dispatched_count} convoy(s).`, 'success');
     }
 
     async function tickFleet() {
@@ -581,7 +522,7 @@
 
     function toggleAutoPlay() {
       autoPlay = !autoPlay;
-      document.getElementById('btn-autoplay').textContent = autoPlay ? '⏵ Auto-Drive: ON' : '⏸ Auto-Drive: OFF';
+      document.getElementById('btn-autoplay').textContent = autoPlay ? '⏵ Auto: ON' : '⏸ Auto: OFF';
     }
 
     async function resetDemo() {
@@ -589,13 +530,13 @@
       const data = await res.json();
       worldState = data.state;
       renderAll();
-      showToast('Simulation reset!', 'info');
+      showToast('Simulation reset.', 'info');
     }
 
     document.addEventListener('DOMContentLoaded', () => {
       initMap();
       fetchState();
-      autoTimer = setInterval(() => {
+      setInterval(() => {
         if (autoPlay && worldState?.trucks?.some((t) => t.status === 'IN_TRANSIT' || t.status === 'REROUTED')) {
           tickFleet();
         }
