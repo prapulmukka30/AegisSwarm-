@@ -233,11 +233,12 @@ def reset_demo() -> Dict[str, Any]:
 
 class HazardRequest(BaseModel):
     scenario: str  # flash_flood_bridge | landslide_north | clear_all
+    world_state: Dict[str, Any] | None = None
 
 
 @app.post("/api/hazard/trigger")
 def trigger_hazard(payload: HazardRequest) -> Dict[str, Any]:
-    w = load_world()
+    w = payload.world_state if payload.world_state else load_world()
     try:
         result = hazard_agent(w, payload.scenario)
     except ValueError as exc:
@@ -250,13 +251,14 @@ class DispatchRequest(BaseModel):
     camp_id: str
     item_type: str
     quantity: int
+    world_state: Dict[str, Any] | None = None
 
 
 @app.post("/api/dispatch/request")
 def create_dispatch(payload: DispatchRequest) -> Dict[str, Any]:
     if payload.quantity <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be positive")
-    w = load_world()
+    w = payload.world_state if payload.world_state else load_world()
     try:
         alloc = inventory_agent(w, payload.camp_id, payload.item_type, payload.quantity)
         route = routing_agent(w, alloc["origin_node"], alloc["dest_node"], reason="Requested relief dispatch")
@@ -269,9 +271,13 @@ def create_dispatch(payload: DispatchRequest) -> Dict[str, Any]:
     return {"manifest": manifest, "state": {**w, "swarm_logs": w["swarm_logs"][-120:]}}
 
 
+class StatePayload(BaseModel):
+    world_state: Dict[str, Any] | None = None
+
+
 @app.post("/api/dispatch/auto-fulfill")
-def auto_fulfill_deficits() -> Dict[str, Any]:
-    w = load_world()
+def auto_fulfill_deficits(payload: StatePayload | None = None) -> Dict[str, Any]:
+    w = payload.world_state if (payload and payload.world_state) else load_world()
     dispatched = []
     for camp in w["camps"]:
         for item_type, deficit in list(camp.get("deficits", {}).items()):
@@ -289,8 +295,8 @@ def auto_fulfill_deficits() -> Dict[str, Any]:
 
 
 @app.post("/api/fleet/tick")
-def fleet_tick() -> Dict[str, Any]:
-    w = load_world()
+def fleet_tick(payload: StatePayload | None = None) -> Dict[str, Any]:
+    w = payload.world_state if (payload and payload.world_state) else load_world()
     res = advance_fleet_tick(w)
     save_world(w)
     return {"tick": res, "state": {**w, "swarm_logs": w["swarm_logs"][-120:]}}

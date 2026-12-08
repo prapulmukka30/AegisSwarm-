@@ -32,6 +32,7 @@
       border-radius: 1rem;
     }
     .leaflet-container { background: #090e1c !important; font-family: 'Inter', sans-serif; }
+    .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(85%); }
     .clean-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
     .clean-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
     @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
@@ -261,8 +262,8 @@
         return;
       }
       map = L.map('crisis-map', { zoomControl: true }).setView([17.430, 78.455], 12);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 18,
       }).addTo(map);
       mapLayerGroup = L.layerGroup().addTo(map);
@@ -480,7 +481,7 @@
     async function triggerHazard(scenario) {
       const res = await fetch('/api/hazard/trigger', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario }),
+        body: JSON.stringify({ scenario, world_state: worldState }),
       });
       const data = await res.json();
       worldState = data.state;
@@ -496,6 +497,7 @@
           camp_id: document.getElementById('sel-camp').value,
           item_type: document.getElementById('sel-item').value,
           quantity: parseInt(document.getElementById('inp-qty').value, 10),
+          world_state: worldState,
         }),
       });
       const data = await res.json();
@@ -506,7 +508,10 @@
     }
 
     async function autoFulfill() {
-      const res = await fetch('/api/dispatch/auto-fulfill', { method: 'POST' });
+      const res = await fetch('/api/dispatch/auto-fulfill', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ world_state: worldState }),
+      });
       const data = await res.json();
       worldState = data.state;
       renderAll();
@@ -514,7 +519,10 @@
     }
 
     async function tickFleet() {
-      const res = await fetch('/api/fleet/tick', { method: 'POST' });
+      const res = await fetch('/api/fleet/tick', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ world_state: worldState }),
+      });
       const data = await res.json();
       worldState = data.state;
       renderAll();
