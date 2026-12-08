@@ -25,7 +25,8 @@ from swarm_agents import (
 BASE_DIR = Path(__file__).resolve().parent
 WORLD_FILE = Path("/tmp/world_state.json") if os.getenv("VERCEL") else (BASE_DIR / "world_state.json")
 STATIC_DIR = BASE_DIR / "static"
-STATIC_DIR.mkdir(parents=True, exist_ok=True)
+if not STATIC_DIR.exists():
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="PS 02: Emergency Logistics Swarm", version="1.0.0")
 
