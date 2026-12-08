@@ -179,9 +179,13 @@
             <span class="text-rose-300">▲ Camp</span>
             <span class="text-amber-300">🚚 Truck</span>
             <span class="text-red-400">▬ Blocked</span>
+            <button id="btn-map-mode" onclick="toggleMapMode()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-200 border border-slate-700">
+              📡 Tactical SVG
+            </button>
           </div>
         </div>
         <div id="crisis-map" class="w-full h-[350px] sm:h-[390px] z-10"></div>
+        <svg id="svg-map" viewBox="0 0 800 420" class="hidden w-full h-[350px] sm:h-[390px] bg-[#070c18]"></svg>
       </div>
 
       <!-- Manifests & Regional Stock Tabs -->
@@ -250,8 +254,24 @@
       setTimeout(() => el.remove(), 3200);
     }
 
+    let mapMode = 'leaflet';
+
+    function toggleMapMode() {
+      mapMode = mapMode === 'leaflet' ? 'svg' : 'leaflet';
+      document.getElementById('crisis-map').classList.toggle('hidden', mapMode === 'svg');
+      document.getElementById('svg-map').classList.toggle('hidden', mapMode !== 'svg');
+      document.getElementById('btn-map-mode').textContent = mapMode === 'svg' ? '🗺️ Leaflet Map' : '📡 Tactical SVG';
+      if (mapMode === 'leaflet' && map) setTimeout(() => map.invalidateSize(), 50);
+      renderMap();
+    }
+
     function initMap() {
-      if (typeof L === 'undefined') return;
+      if (typeof L === 'undefined') {
+        mapMode = 'svg';
+        document.getElementById('crisis-map').classList.add('hidden');
+        document.getElementById('svg-map').classList.remove('hidden');
+        return;
+      }
       map = L.map('crisis-map', { zoomControl: true }).setView([17.430, 78.455], 12);
       L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
         attribution: '&copy; OpenStreetMap &copy; CARTO',
@@ -260,7 +280,59 @@
       mapLayerGroup = L.layerGroup().addTo(map);
     }
 
+    function renderSvgMap() {
+      const svg = document.getElementById('svg-map');
+      if (!svg || !worldState) return;
+      const proj = (lat, lng) => {
+        const x = 60 + ((lng - 78.410) / 0.092) * 680;
+        const y = 370 - ((lat - 17.392) / 0.078) * 320;
+        return [x, y];
+      };
+      const nodeMap = {};
+      (worldState.road_nodes || []).forEach((n) => { nodeMap[n.id] = n; });
+      let out = `<defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.7"/></pattern></defs><rect width="800" height="420" fill="url(#grid)"/>`;
+
+      (worldState.hazard_zones || []).forEach((h) => {
+        const pts = h.polygon.map(([la, ln]) => proj(la, ln).join(',')).join(' ');
+        out += `<polygon points="${pts}" fill="rgba(239,68,68,0.28)" stroke="#ef4444" stroke-width="2"/>`;
+      });
+
+      (worldState.road_edges || []).forEach((e) => {
+        const a = nodeMap[e.from], b = nodeMap[e.to];
+        if (!a || !b) return;
+        const [x1, y1] = proj(a.lat, a.lng), [x2, y2] = proj(b.lat, b.lng);
+        const blk = e.status === 'BLOCKED';
+        out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${blk ? '#f43f5e' : '#334155'}" stroke-width="${blk ? 4.5 : 2.5}" ${blk ? 'stroke-dasharray="8 6"' : ''}/>`;
+      });
+
+      (worldState.trucks || []).forEach((t) => {
+        if ((t.status === 'IN_TRANSIT' || t.status === 'REROUTED') && t.path_coords?.length) {
+          const pts = t.path_coords.map(([la, ln]) => proj(la, ln).join(',')).join(' ');
+          out += `<polyline points="${pts}" fill="none" stroke="${t.status === 'REROUTED' ? '#f59e0b' : '#22d3ee'}" stroke-width="4"/>`;
+        }
+      });
+
+      (worldState.warehouses || []).forEach((w) => {
+        const [x, y] = proj(w.lat, w.lng);
+        out += `<rect x="${x - 8}" y="${y - 8}" width="16" height="16" rx="3" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="2"/><text x="${x}" y="${y + 22}" fill="#7dd3fc" font-size="11" font-weight="bold" text-anchor="middle">${escapeHtml(w.name)}</text>`;
+      });
+
+      (worldState.camps || []).forEach((c) => {
+        const [x, y] = proj(c.lat, c.lng);
+        out += `<circle cx="${x}" cy="${y}" r="8" fill="#f43f5e" stroke="#ffe4e6" stroke-width="2"/><text x="${x}" y="${y + 22}" fill="#fda4af" font-size="11" font-weight="bold" text-anchor="middle">${escapeHtml(c.name)}</text>`;
+      });
+
+      (worldState.trucks || []).forEach((t) => {
+        if (t.status === 'IDLE') return;
+        const [x, y] = proj(t.lat, t.lng);
+        const col = t.status === 'DELIVERED' ? '#10b981' : t.status === 'REROUTED' ? '#f59e0b' : '#38bdf8';
+        out += `<rect x="${x - 28}" y="${y - 11}" width="56" height="22" rx="11" fill="${col}" stroke="#fff" stroke-width="1.5"/><text x="${x}" y="${y + 4}" fill="#020617" font-size="10" font-weight="bold" text-anchor="middle">🚚 ${escapeHtml(t.id)}</text>`;
+      });
+      svg.innerHTML = out;
+    }
+
     function renderMap() {
+      if (mapMode === 'svg') { renderSvgMap(); return; }
       if (!map || !mapLayerGroup || !worldState) return;
       mapLayerGroup.clearLayers();
       const nodeMap = {};
