@@ -9,21 +9,49 @@ Collections:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
 import chromadb
 
-CHROMA_PATH = "/tmp/chroma_db" if os.getenv("VERCEL") else str(Path(__file__).resolve().parent / "chroma_db")
+IS_VERCEL = bool(os.getenv("VERCEL"))
+if IS_VERCEL:
+    os.environ.setdefault("HOME", "/tmp")
+
+CHROMA_PATH = "/tmp/chroma_db" if IS_VERCEL else str(Path(__file__).resolve().parent / "chroma_db")
+
+
+class ServerlessHashEmbedding(chromadb.EmbeddingFunction):
+    """Zero-download 64-dim deterministic semantic hash embedding for serverless cold starts."""
+
+    def __call__(self, input: chromadb.Documents) -> chromadb.Embeddings:
+        vectors: List[List[float]] = []
+        for text in input:
+            vec = [0.0] * 64
+            tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
+            for tok in tokens:
+                # Token + character 3-gram hashing for semantic similarity
+                grams = [tok] + [tok[i : i + 3] for i in range(max(0, len(tok) - 2))]
+                for g in grams:
+                    idx = int(hashlib.md5(g.encode("utf-8")).hexdigest(), 16) % 64
+                    vec[idx] += 1.0
+            norm = sum(v * v for v in vec) ** 0.5 or 1.0
+            vectors.append([v / norm for v in vec])
+        return vectors
+
 
 _client = chromadb.PersistentClient(path=CHROMA_PATH)
+_ef = ServerlessHashEmbedding() if IS_VERCEL else None
 
-suppliers_collection = _client.get_or_create_collection(name="suppliers_collection")
-shelters_collection = _client.get_or_create_collection(name="shelters_collection")
-incidents_collection = _client.get_or_create_collection(name="incidents_collection")
-swarm_memory_collection = _client.get_or_create_collection(name="swarm_memory_collection")
+_col_kwargs = {"embedding_function": _ef} if _ef is not None else {}
+suppliers_collection = _client.get_or_create_collection(name="suppliers_collection", **_col_kwargs)
+shelters_collection = _client.get_or_create_collection(name="shelters_collection", **_col_kwargs)
+incidents_collection = _client.get_or_create_collection(name="incidents_collection", **_col_kwargs)
+swarm_memory_collection = _client.get_or_create_collection(name="swarm_memory_collection", **_col_kwargs)
 
 
 def get_collection_counts() -> Dict[str, int]:

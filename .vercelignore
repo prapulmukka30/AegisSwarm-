@@ -1,4 +1,7 @@
 .git
+.vercel
 __pycache__
 .env
+chroma_db
+ps01_detective
 world_state.json

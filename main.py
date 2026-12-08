@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict
@@ -135,12 +136,16 @@ async def _gps_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    await initialize_region("hyderabad", force_overpass=False)
-    task = asyncio.create_task(_gps_loop())
+    try:
+        await asyncio.wait_for(initialize_region("hyderabad", force_overpass=False), timeout=18.0)
+    except Exception:
+        pass
+    task = None if os.getenv("VERCEL") else asyncio.create_task(_gps_loop())
     try:
         yield
     finally:
-        task.cancel()
+        if task:
+            task.cancel()
 
 
 app = FastAPI(title="PS 02: Real Geospatial Emergency Logistics Swarm", version="3.0.0", lifespan=lifespan)
