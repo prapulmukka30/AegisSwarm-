@@ -1,11 +1,23 @@
+"""Four-agent AI pipeline for PS 01: The Lost & Found Detective.
+
+Agents:
+1. vision_agent      — Multimodal attribute & private anchor extraction
+2. matcher_agent     — Weighted 55% visual / 25% location / 20% time matcher
+3. detective_agent   — Blind 2-question verification & semantic rubric grader
+4. coordinator_agent — Recovery Handoff Pass, DET-XXXX PIN & notification dispatch
+"""
+
+from __future__ import annotations
+
 import json
 import os
 import random
 import re
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
@@ -14,11 +26,31 @@ load_dotenv()
 try:
     from google import genai
     from google.genai import types
-except Exception:  # pragma: no cover - safe fallback if SDK unavailable
+except Exception:  # pragma: no cover
     genai = None
     types = None
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+
+VALID_CATEGORIES = [
+    "ID Card",
+    "Electronics",
+    "Wallet",
+    "Bag",
+    "Keys",
+    "Accessory",
+    "Book",
+    "Other",
+]
+
+CAMPUS_LOCATIONS = [
+    "Library",
+    "Cafeteria",
+    "Tech Block",
+    "Auditorium",
+    "Sports Complex",
+    "Main Gate",
+]
 
 
 def _get_client():
@@ -40,6 +72,7 @@ def append_log(
     agent: str,
     action: str,
     message: str,
+    latency_ms: int = 0,
     details: Optional[Dict[str, Any]] = None,
     mode: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -48,9 +81,10 @@ def append_log(
         "id": f"log-{uuid.uuid4().hex[:8]}",
         "timestamp": now.strftime("%H:%M:%S"),
         "iso_timestamp": now.isoformat(timespec="seconds"),
-        "agent": agent,
+        "agent": agent.upper(),  # VISION, MATCHER, DETECTIVE, COORDINATOR
         "action": action,
         "message": message,
+        "latency_ms": max(1, int(latency_ms)) if latency_ms else 1,
         "details": details or {},
         "mode": mode or get_ai_mode(),
     }
@@ -65,11 +99,13 @@ def _extract_json_block(text: str) -> Dict[str, Any]:
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
     try:
-        return json.loads(text)
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if match:
-            return json.loads(match.group(0))
+            parsed = json.loads(match.group(0))
+            return parsed if isinstance(parsed, dict) else {}
         raise
 
 
@@ -102,10 +138,9 @@ def _call_gemini_json(
                 )
             elif suffix == ".svg":
                 svg_text = path_obj.read_text(encoding="utf-8", errors="ignore")
-                # Strip XML noise to give clean text hints from SVG placeholders
                 text_hints = " ".join(re.findall(r">([^<]+)<", svg_text))
                 if text_hints.strip():
-                    prompt += f"\n\nImage SVG visual labels: {text_hints.strip()}"
+                    prompt += f"\n\nVisual SVG graphic labels: {text_hints.strip()}"
 
     contents.append(prompt)
 
@@ -114,7 +149,7 @@ def _call_gemini_json(
         contents=contents,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
-            temperature=0.2,
+            temperature=0.15,
         ),
     )
     if not response or not response.text:
@@ -123,36 +158,36 @@ def _call_gemini_json(
 
 
 # ---------------------------------------------------------------------------
-# Heuristic / Smart Mock Helpers (Zero-crash Demo Fallback)
+# Normalization & Deterministic Helpers
 # ---------------------------------------------------------------------------
 
 _COLOR_KEYWORDS = [
     "matte black", "space gray", "rose gold", "navy blue", "forest green",
     "black", "white", "silver", "gray", "grey", "blue", "navy", "red",
-    "green", "yellow", "orange", "purple", "pink", "brown", "tan", "beige", "gold",
+    "green", "yellow", "orange", "purple", "pink", "brown", "tan", "gold",
 ]
 
 _BRAND_KEYWORDS = [
     "apple", "airpods", "macbook", "iphone", "ipad", "samsung", "sony",
     "bose", "herschel", "north face", "the north face", "jansport", "fjallraven",
-    "hydro flask", "yeti", "stanley", "nike", "adidas", "dell", "lenovo",
-    "hp", "logitech", "anker", "nintendo", "casio", "seiko", "ray-ban",
+    "hydro flask", "anker", "logitech", "dell", "hp", "lenovo", "casio", "nike",
 ]
 
 _CATEGORY_RULES = [
-    ("Electronics", ["airpods", "earbuds", "headphones", "laptop", "macbook", "phone", "iphone", "charger", "hub", "usb", "tablet", "ipad", "mouse", "kindle", "camera", "watch"]),
-    ("Bags & Backpacks", ["backpack", "bag", "tote", "duffel", "pouch", "satchel", "briefcase", "sleeve"]),
-    ("Keys & IDs", ["key", "keys", "keychain", "id card", "student id", "badge", "lanyard", "fob", "wallet", "cardholder"]),
-    ("Drinkware", ["bottle", "flask", "tumbler", "mug", "thermos"]),
-    ("Apparel", ["jacket", "hoodie", "coat", "scarf", "hat", "cap", "glasses", "sunglasses"]),
-    ("Books & Stationery", ["notebook", "textbook", "binder", "book", "calculator", "pen", "pencil"]),
+    ("ID Card", ["id card", "student id", "campus id", "badge", "passport", "license"]),
+    ("Electronics", ["airpods", "earbuds", "headphones", "laptop", "macbook", "phone", "iphone", "charger", "hub", "usb", "tablet", "ipad", "watch", "kindle"]),
+    ("Wallet", ["wallet", "cardholder", "purse", "money clip"]),
+    ("Bag", ["backpack", "bag", "tote", "duffel", "satchel", "pouch", "sleeve"]),
+    ("Keys", ["key", "keys", "keychain", "fob", "lanyard"]),
+    ("Book", ["book", "textbook", "notebook", "binder", "journal"]),
+    ("Accessory", ["bottle", "flask", "glasses", "sunglasses", "umbrella", "cap", "watch"]),
 ]
 
-_HIDDEN_TRIGGERS = [
+_ANCHOR_TRIGGERS = [
     "inside", "inner", "pocket", "sticker", "engraved", "engraving", "initials",
     "wallpaper", "lock screen", "lock-screen", "keychain", "pin", "label",
     "written", "tape", "flap", "hinge", "underneath", "zipper", "tag", "serial",
-    "charm", "carabiner", "scratched", "crack", "note",
+    "charm", "carabiner", "issuer", "bank", "scratch", "crack", "boot",
 ]
 
 _STOPWORDS = {
@@ -161,32 +196,69 @@ _STOPWORDS = {
     "its", "my", "our", "your", "there", "inside", "outside", "small", "tiny",
     "little", "item", "found", "lost", "something", "looks", "like", "one",
     "two", "also", "very", "just", "about", "into", "onto", "left", "right",
-    "top", "bottom", "front", "back", "side", "pocket", "visible", "mark",
+    "top", "bottom", "front", "back", "side", "pocket", "feature", "detail",
 }
+
+
+def _normalize_location(location: str) -> str:
+    loc = location.strip()
+    lower = loc.lower()
+    for canonical in CAMPUS_LOCATIONS:
+        if canonical.lower() in lower:
+            return canonical
+    if "eng" in lower or "innovation" in lower or "lab" in lower or "cs" in lower:
+        return "Tech Block"
+    if "union" in lower or "food" in lower or "canteen" in lower:
+        return "Cafeteria"
+    if "gym" in lower or "court" in lower or "field" in lower:
+        return "Sports Complex"
+    if "gate" in lower or "entrance" in lower:
+        return "Main Gate"
+    return loc or "Campus"
+
+
+def _normalize_iso(ts: str) -> str:
+    cleaned = (ts or "").strip()
+    if not cleaned:
+        return datetime.now().isoformat(timespec="seconds")
+    try:
+        dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        return dt.replace(tzinfo=None).isoformat(timespec="seconds")
+    except Exception:
+        return datetime.now().isoformat(timespec="seconds")
+
+
+def _tokenize(text: str) -> set:
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return {w for w in words if len(w) > 2 and w not in _STOPWORDS}
 
 
 def _mock_vision_extract(
     title: str,
     description: str,
     location: str,
+    timestamp: str,
     report_type: str,
 ) -> Dict[str, Any]:
     combined = f"{title} {description}".strip()
     lower = combined.lower()
 
-    category = "Accessories"
+    category = "Other"
     for cat, keywords in _CATEGORY_RULES:
         if any(kw in lower for kw in keywords):
             category = cat
             break
 
-    primary_color = "Unspecified"
+    colors: List[str] = []
     for color in _COLOR_KEYWORDS:
         if re.search(rf"\b{re.escape(color)}\b", lower):
-            primary_color = color.title()
-            break
+            titled = color.title()
+            if not any(titled in c or c in titled for c in colors):
+                colors.append(titled)
+    if not colors:
+        colors = ["Unspecified"]
 
-    brand = "Unbranded / Unknown"
+    brand = "Unbranded / Generic"
     for b in _BRAND_KEYWORDS:
         if re.search(rf"\b{re.escape(b)}\b", lower):
             brand = "The North Face" if b in ("north face", "the north face") else (
@@ -195,116 +267,33 @@ def _mock_vision_extract(
             break
 
     sentences = [s.strip() for s in re.split(r"[.;\n]+", description) if s.strip()]
-    hidden_clauses = [s for s in sentences if any(t in s.lower() for t in _HIDDEN_TRIGGERS)]
-    visible_clauses = [s for s in sentences if s not in hidden_clauses]
+    anchor_clauses = [s for s in sentences if any(t in s.lower() for t in _ANCHOR_TRIGGERS)]
+    public_clauses = [s for s in sentences if s not in anchor_clauses]
 
-    if hidden_clauses:
-        hidden_detail = "; ".join(hidden_clauses)
+    if not public_clauses:
+        public_clauses = [f"{', '.join(colors)} {brand} {title.strip()}".strip()]
+
+    if anchor_clauses:
+        anchors = anchor_clauses[:3]
     elif report_type == "found" and sentences:
-        hidden_detail = sentences[-1]
+        anchors = [sentences[-1]]
     else:
-        hidden_detail = "No unique hidden identifier specified by reporter."
-
-    visible_marks = visible_clauses[:3] if visible_clauses else [f"Reported as {title.strip()}"]
-    item_name = title.strip() or f"{primary_color} {category}"
-
-    summary = (
-        f"{primary_color} {brand + ' ' if brand != 'Unbranded / Unknown' else ''}{item_name} "
-        f"({category}) {'found at' if report_type == 'found' else 'lost near'} {location}."
-    )
+        anchors = ["No private verification anchor disclosed publicly."]
 
     return {
         "category": category,
-        "item_name": item_name,
-        "primary_color": primary_color,
+        "item_name": title.strip() or f"{colors[0]} {category}",
         "brand": brand,
-        "visible_marks": visible_marks,
-        "hidden_detail": hidden_detail,
-        "summary": summary,
-    }
-
-
-def _tokenize(text: str) -> set:
-    words = re.findall(r"[a-z0-9]+", text.lower())
-    return {w for w in words if len(w) > 2 and w not in _STOPWORDS}
-
-
-def _location_score(loc_a: str, loc_b: str) -> tuple[int, str]:
-    a = loc_a.lower().strip()
-    b = loc_b.lower().strip()
-    if not a or not b:
-        return 5, "Location data partial"
-    if a == b or a in b or b in a:
-        return 22, f"Exact/same building match ({loc_a})"
-    tokens_a = _tokenize(a)
-    tokens_b = _tokenize(b)
-    overlap = tokens_a & tokens_b
-    if overlap:
-        return 16, f"Adjacent campus zone match ({', '.join(sorted(overlap))})"
-    return 6, f"Different campus buildings ({loc_a} vs {loc_b})"
-
-
-def _mock_score_pair(found_item: Dict[str, Any], lost_report: Dict[str, Any]) -> Dict[str, Any]:
-    f_ext = found_item.get("extracted", {})
-    l_ext = lost_report.get("extracted", {})
-
-    score = 10
-    reasons = []
-
-    # 1. Category alignment (up to 25)
-    f_cat = f_ext.get("category", "")
-    l_cat = l_ext.get("category", "")
-    if f_cat and l_cat and f_cat == l_cat:
-        score += 25
-        reasons.append(f"Matching category ({f_cat})")
-
-    # 2. Color alignment (up to 18)
-    f_col = f_ext.get("primary_color", "").lower()
-    l_col = l_ext.get("primary_color", "").lower()
-    if f_col and l_col and f_col != "unspecified" and l_col != "unspecified":
-        if f_col == l_col or f_col in l_col or l_col in f_col:
-            score += 18
-            reasons.append(f"Color match ({f_ext.get('primary_color')})")
-
-    # 3. Brand alignment (up to 15)
-    f_brand = f_ext.get("brand", "").lower()
-    l_brand = l_ext.get("brand", "").lower()
-    if f_brand and l_brand and "unknown" not in f_brand and "unknown" not in l_brand:
-        if f_brand == l_brand:
-            score += 15
-            reasons.append(f"Brand match ({f_ext.get('brand')})")
-        else:
-            score -= 6
-
-    # 4. Semantic token overlap on title + public summary (excluding hidden_detail)
-    f_public = f"{found_item.get('title', '')} {f_ext.get('item_name', '')} {f_ext.get('summary', '')} {' '.join(f_ext.get('visible_marks', []))}"
-    l_public = f"{lost_report.get('title', '')} {lost_report.get('description', '')} {l_ext.get('item_name', '')} {l_ext.get('summary', '')}"
-    f_tok = _tokenize(f_public)
-    l_tok = _tokenize(l_public)
-    common = f_tok & l_tok
-    if common:
-        overlap_ratio = len(common) / max(1, min(len(f_tok), len(l_tok)))
-        semantic_pts = min(22, int(round(overlap_ratio * 28)))
-        score += semantic_pts
-        reasons.append(f"Shared item descriptors ({', '.join(sorted(list(common))[:4])})")
-
-    # 5. Location proximity (up to 22)
-    loc_pts, loc_msg = _location_score(
-        found_item.get("location", ""),
-        lost_report.get("location", ""),
-    )
-    score += loc_pts
-    reasons.append(loc_msg)
-
-    score = max(0, min(98, score))
-    return {
-        "confidence_score": score,
-        "match_reason": "; ".join(reasons) if reasons else "Low visual/textual overlap.",
+        "primary_colors": colors[:3],
+        "public_features": public_clauses[:3],
+        "private_verification_anchors": anchors,
+        "normalized_location": _normalize_location(location),
+        "timestamp_iso": _normalize_iso(timestamp),
     }
 
 
 # ---------------------------------------------------------------------------
-# 1. Intake & Vision Agent
+# Agent 1: Intake & Vision Intelligence Agent
 # ---------------------------------------------------------------------------
 
 def vision_agent(
@@ -317,35 +306,28 @@ def vision_agent(
     report_type: str,
     logs: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Extracts structured multimodal attributes and a hidden verification detail."""
-    append_log(
-        logs,
-        agent="VISION AGENT",
-        action="INTAKE_STARTED",
-        message=f"Analyzing {report_type.upper()} report '{title}' from {location}.",
-        details={
-            "has_image": bool(image_path),
-            "location": location,
-            "timestamp": timestamp,
-        },
-    )
+    """Extracts structured multimodal item profile & private verification anchors."""
+    t0 = time.perf_counter()
+    norm_loc = _normalize_location(location)
+    ts_iso = _normalize_iso(timestamp)
 
     prompt = f"""
-You are the Intake & Vision Agent for "The Lost & Found Detective", an AI campus lost-and-found system.
-Analyze the provided item image (if attached) and metadata below, and return ONLY valid JSON with these exact keys:
-- "category": string (e.g. "Electronics", "Bags & Backpacks", "Keys & IDs", "Drinkware", "Apparel", "Books & Stationery", "Accessories")
-- "item_name": string (concise canonical name of the item)
-- "primary_color": string
-- "brand": string (or "Unbranded / Unknown")
-- "visible_marks": array of 1-3 short strings describing outward visible marks or wear
-- "hidden_detail": string — a specific detail visible in the image or mentioned in the description that only the true owner would know (e.g., a sticker, lock-screen wallpaper, keychain, inner label, engraving, or small pocket item). Keep it concise and factual.
-- "summary": string (1-2 sentence neutral summary)
+You are Agent 1 (Intake & Vision Intelligence Agent) for "The Lost & Found Detective".
+Analyze the attached item image (if provided) and metadata below. Return ONLY valid JSON with these exact keys:
+- "category": one of {json.dumps(VALID_CATEGORIES)}
+- "item_name": concise canonical item name (string)
+- "brand": brand name or "Unbranded / Generic" (string)
+- "primary_colors": array of 1-3 color strings
+- "public_features": array of 1-3 short strings describing outward visible traits/wear (do NOT include private hidden secrets here)
+- "private_verification_anchors": array of 2-3 specific hidden or subtle details visible in the photo or noted by the finder that ONLY the true owner would know (e.g., wallpaper image, sticker text, keychain charm, card issuer bank, inner pocket item, scratch location)
+- "normalized_location": closest campus zone from {json.dumps(CAMPUS_LOCATIONS)} or concise building name
+- "timestamp_iso": ISO-8601 timestamp string (default "{ts_iso}")
 
 Report Type: {report_type}
 Title: {title}
 Description: {description}
 Location: {location}
-Timestamp: {timestamp}
+Timestamp: {ts_iso}
 Contact: {contact}
 """.strip()
 
@@ -359,46 +341,155 @@ Contact: {contact}
         except Exception as exc:
             append_log(
                 logs,
-                agent="VISION AGENT",
+                agent="VISION",
                 action="FALLBACK_TRIGGERED",
-                message=f"Gemini multimodal call failed ({type(exc).__name__}); switching to local heuristic Vision extractor.",
+                message=f"Gemini vision call failed ({type(exc).__name__}); switching to deterministic extractor.",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
                 details={"error": str(exc)[:180]},
                 mode="MOCK",
             )
 
     if not extracted:
-        extracted = _mock_vision_extract(title, description, location, report_type)
+        extracted = _mock_vision_extract(title, description, location, ts_iso, report_type)
         mode_used = "MOCK"
 
-    # Normalize schema defensively
-    visible_marks = extracted.get("visible_marks", [])
-    if isinstance(visible_marks, str):
-        visible_marks = [visible_marks] if visible_marks.strip() else []
+    cat = str(extracted.get("category") or "Other")
+    if cat not in VALID_CATEGORIES:
+        cat = "Other"
+
+    colors = extracted.get("primary_colors") or ["Unspecified"]
+    if isinstance(colors, str):
+        colors = [c.strip() for c in colors.split(",") if c.strip()] or ["Unspecified"]
+
+    pub_feats = extracted.get("public_features") or []
+    if isinstance(pub_feats, str):
+        pub_feats = [pub_feats] if pub_feats.strip() else []
+
+    anchors = extracted.get("private_verification_anchors") or []
+    if isinstance(anchors, str):
+        anchors = [anchors] if anchors.strip() else []
 
     normalized = {
-        "category": str(extracted.get("category") or "Accessories"),
-        "item_name": str(extracted.get("item_name") or title),
-        "primary_color": str(extracted.get("primary_color") or "Unspecified"),
-        "brand": str(extracted.get("brand") or "Unbranded / Unknown"),
-        "visible_marks": [str(m) for m in visible_marks],
-        "hidden_detail": str(extracted.get("hidden_detail") or "No unique hidden detail provided."),
-        "summary": str(extracted.get("summary") or f"{title} reported at {location}."),
+        "category": cat,
+        "item_name": str(extracted.get("item_name") or title.strip()),
+        "brand": str(extracted.get("brand") or "Unbranded / Generic"),
+        "primary_colors": [str(c) for c in colors[:3]],
+        "public_features": [str(f) for f in pub_feats[:4]],
+        "private_verification_anchors": [str(a) for a in anchors[:3]],
+        "normalized_location": _normalize_location(str(extracted.get("normalized_location") or norm_loc)),
+        "timestamp_iso": _normalize_iso(str(extracted.get("timestamp_iso") or ts_iso)),
     }
 
+    latency_ms = int((time.perf_counter() - t0) * 1000)
     append_log(
         logs,
-        agent="VISION AGENT",
-        action="ATTRIBUTES_EXTRACTED",
-        message=f"Extracted structured profile for '{normalized['item_name']}' ({normalized['category']}, {normalized['primary_color']}).",
-        details=normalized,
+        agent="VISION",
+        action="EXTRACTED_PROFILE",
+        message=(
+            f"Classified {report_type.upper()} '{normalized['item_name']}' "
+            f"[{normalized['category']} · {', '.join(normalized['primary_colors'])}] "
+            f"with {len(normalized['private_verification_anchors'])} verification anchor(s)."
+        ),
+        latency_ms=latency_ms,
+        details={k: v for k, v in normalized.items() if k != "private_verification_anchors"}
+        | {"anchors_sealed": len(normalized["private_verification_anchors"])},
         mode=mode_used,
     )
     return normalized
 
 
 # ---------------------------------------------------------------------------
-# 2. Matcher Agent
+# Agent 2: Multi-Factor Matcher Agent (55% Visual / 25% Location / 20% Time)
 # ---------------------------------------------------------------------------
+
+def _compute_location_subscore(found_item: Dict[str, Any], lost_report: Dict[str, Any]) -> Tuple[int, str]:
+    f_norm = found_item.get("extracted", {}).get("normalized_location", "").lower()
+    l_norm = lost_report.get("extracted", {}).get("normalized_location", "").lower()
+    f_raw = found_item.get("location", "").lower()
+    l_raw = lost_report.get("location", "").lower()
+
+    if f_norm and l_norm and f_norm == l_norm:
+        return 96, f"Same campus zone ({found_item.get('extracted', {}).get('normalized_location')})"
+    if f_raw and l_raw and (f_raw in l_raw or l_raw in f_raw):
+        return 90, f"Exact location overlap ({found_item.get('location')})"
+    if _tokenize(f"{f_norm} {f_raw}") & _tokenize(f"{l_norm} {l_raw}"):
+        return 74, "Adjacent campus area"
+    return 35, f"Different zones ({l_norm or l_raw} vs {f_norm or f_raw})"
+
+
+def _compute_time_subscore(found_item: Dict[str, Any], lost_report: Dict[str, Any]) -> Tuple[int, str]:
+    f_iso = found_item.get("extracted", {}).get("timestamp_iso") or found_item.get("timestamp", "")
+    l_iso = lost_report.get("extracted", {}).get("timestamp_iso") or lost_report.get("timestamp", "")
+    try:
+        f_dt = datetime.fromisoformat(f_iso.replace("Z", "+00:00")).replace(tzinfo=None)
+        l_dt = datetime.fromisoformat(l_iso.replace("Z", "+00:00")).replace(tzinfo=None)
+    except Exception:
+        return 75, "Timestamps within same reporting window"
+
+    diff_hours = (f_dt - l_dt).total_seconds() / 3600.0
+    if -1.0 <= diff_hours <= 6.0:
+        return 96, f"Logical sequence (found {max(0.0, diff_hours):.1f}h after loss)"
+    if 6.0 < diff_hours <= 48.0:
+        return 82, f"Found {diff_hours:.1f}h after loss"
+    if diff_hours > 48.0:
+        return 62, f"Found {diff_hours / 24.0:.1f} days after loss"
+    # Found significantly before lost -> illogical unless minor clock skew
+    return 25, f"Temporal mismatch (found {abs(diff_hours):.1f}h before reported loss)"
+
+
+def _mock_multifactor_score(found_item: Dict[str, Any], lost_report: Dict[str, Any]) -> Dict[str, Any]:
+    f_ext = found_item.get("extracted", {})
+    l_ext = lost_report.get("extracted", {})
+
+    # Visual & Semantic Similarity (0-100)
+    vis = 15
+    reasons = []
+
+    if f_ext.get("category") == l_ext.get("category") and f_ext.get("category"):
+        vis += 30
+        reasons.append(f"Category match ({f_ext.get('category')})")
+    else:
+        vis -= 10
+
+    f_cols = {c.lower() for c in f_ext.get("primary_colors", [])}
+    l_cols = {c.lower() for c in l_ext.get("primary_colors", [])}
+    if f_cols & l_cols:
+        vis += 20
+        reasons.append(f"Color match ({', '.join(sorted(f_cols & l_cols))})")
+
+    f_brand = f_ext.get("brand", "").lower()
+    l_brand = l_ext.get("brand", "").lower()
+    if f_brand and l_brand and "generic" not in f_brand and "generic" not in l_brand:
+        if f_brand == l_brand:
+            vis += 18
+            reasons.append(f"Brand match ({f_ext.get('brand')})")
+        else:
+            vis -= 12
+
+    f_pub = f"{found_item.get('title', '')} {f_ext.get('item_name', '')} {' '.join(f_ext.get('public_features', []))}"
+    l_pub = f"{lost_report.get('title', '')} {lost_report.get('description', '')} {l_ext.get('item_name', '')} {' '.join(l_ext.get('public_features', []))}"
+    f_tok = _tokenize(f_pub)
+    l_tok = _tokenize(l_pub)
+    common = f_tok & l_tok
+    if common:
+        ratio = len(common) / max(1, min(len(f_tok), len(l_tok)))
+        vis += min(22, int(round(ratio * 28)))
+        reasons.append(f"Shared traits ({', '.join(sorted(common)[:4])})")
+
+    visual_score = max(0, min(99, vis))
+    location_score, loc_note = _compute_location_subscore(found_item, lost_report)
+    time_score, time_note = _compute_time_subscore(found_item, lost_report)
+
+    confidence_score = int(round(0.55 * visual_score + 0.25 * location_score + 0.20 * time_score))
+    rationale = "; ".join(reasons + [loc_note, time_note]) + "."
+    return {
+        "visual_score": visual_score,
+        "location_score": location_score,
+        "time_score": time_score,
+        "confidence_score": confidence_score,
+        "match_rationale": rationale,
+    }
+
 
 def matcher_agent(
     new_item: Dict[str, Any],
@@ -406,25 +497,16 @@ def matcher_agent(
     opposite_pool: List[Dict[str, Any]],
     logs: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Compares a newly submitted item against the active opposite pool."""
+    """Evaluates new item against active opposite pool using 55/25/20 weighted rubric."""
+    t0 = time.perf_counter()
     active_pool = [item for item in opposite_pool if item.get("status", "OPEN") != "RECOVERED"]
-    target_label = "Lost Reports" if report_type == "found" else "Found Items"
-
-    append_log(
-        logs,
-        agent="MATCHER AGENT",
-        action="POOL_SCAN_STARTED",
-        message=f"Comparing '{new_item.get('title')}' against {len(active_pool)} active {target_label}.",
-        details={"source_id": new_item.get("id"), "pool_size": len(active_pool)},
-    )
-
     if not active_pool:
         append_log(
             logs,
-            agent="MATCHER AGENT",
-            action="NO_CANDIDATES",
-            message=f"No active {target_label} available to compare yet.",
-            details={},
+            agent="MATCHER",
+            action="POOL_EMPTY",
+            message=f"No active opposite-pool items to compare against '{new_item.get('title')}'.",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
         )
         return []
 
@@ -433,59 +515,61 @@ def matcher_agent(
 
     if _get_client() is not None:
         try:
-            source_public = {
-                "id": new_item["id"],
-                "title": new_item["title"],
-                "location": new_item["location"],
-                "timestamp": new_item["timestamp"],
-                "extracted_public": {
-                    k: v for k, v in new_item.get("extracted", {}).items() if k != "hidden_detail"
-                },
-            }
-            pool_public = [
-                {
+            def _public_view(item: Dict[str, Any]) -> Dict[str, Any]:
+                ext = item.get("extracted", {})
+                return {
                     "id": item["id"],
                     "title": item["title"],
                     "location": item["location"],
-                    "timestamp": item["timestamp"],
-                    "extracted_public": {
-                        k: v for k, v in item.get("extracted", {}).items() if k != "hidden_detail"
-                    },
+                    "timestamp_iso": ext.get("timestamp_iso", item.get("timestamp")),
+                    "category": ext.get("category"),
+                    "item_name": ext.get("item_name"),
+                    "brand": ext.get("brand"),
+                    "primary_colors": ext.get("primary_colors"),
+                    "public_features": ext.get("public_features"),
+                    "normalized_location": ext.get("normalized_location"),
                 }
-                for item in active_pool
-            ]
+
             prompt = f"""
-You are the Matcher Agent for "The Lost & Found Detective".
-Compare the newly submitted {report_type.upper()} item against each item in the opposite pool using visual attributes (category, color, brand, visible marks), semantic similarity, and campus location/time proximity.
-IMPORTANT: Do NOT reveal or guess private hidden details in match_reason.
+You are Agent 2 (Multi-Factor Matcher Agent) for "The Lost & Found Detective".
+Compare the newly submitted {report_type.upper()} item against each item in the opposite pool using this weighted rubric:
+- Visual & Semantic Similarity (55% weight): visual_score 0-100
+- Location Proximity (25% weight): location_score 0-100 (same campus zone = 85-100, nearby = 60-80, different = 20-50)
+- Temporal Consistency (20% weight): time_score 0-100 (Found timestamp at or logically after Lost timestamp = 80-100; Found significantly before Lost = 15-40)
+NEVER mention or leak private hidden details.
 Return ONLY valid JSON:
 {{
   "matches": [
     {{
       "candidate_id": "string",
-      "confidence_score": integer 0-100,
-      "match_reason": "concise 1-2 sentence explanation"
+      "visual_score": integer 0-100,
+      "location_score": integer 0-100,
+      "time_score": integer 0-100,
+      "match_rationale": "concise 1-2 sentence rationale"
     }}
   ]
 }}
 
 New Item:
-{json.dumps(source_public, indent=2)}
+{json.dumps(_public_view(new_item), indent=2)}
 
 Opposite Pool:
-{json.dumps(pool_public, indent=2)}
+{json.dumps([_public_view(i) for i in active_pool], indent=2)}
 """.strip()
 
-            llm_result = _call_gemini_json(prompt)
-            if llm_result and isinstance(llm_result.get("matches"), list):
+            res = _call_gemini_json(prompt)
+            if res and isinstance(res.get("matches"), list):
                 mode_used = "GEMINI"
-                pool_by_id = {item["id"]: item for item in active_pool}
-                for m in llm_result["matches"]:
+                pool_map = {i["id"]: i for i in active_pool}
+                for m in res["matches"]:
                     cid = m.get("candidate_id")
-                    if cid not in pool_by_id:
+                    if cid not in pool_map:
                         continue
-                    score = int(max(0, min(100, int(m.get("confidence_score", 0)))))
-                    if score < 35:
+                    v_s = int(max(0, min(100, int(float(m.get("visual_score", 0))))))
+                    l_s = int(max(0, min(100, int(float(m.get("location_score", 0))))))
+                    t_s = int(max(0, min(100, int(float(m.get("time_score", 0))))))
+                    weighted = int(round(0.55 * v_s + 0.25 * l_s + 0.20 * t_s))
+                    if weighted < 55:
                         continue
                     found_id = new_item["id"] if report_type == "found" else cid
                     lost_id = cid if report_type == "found" else new_item["id"]
@@ -494,8 +578,11 @@ Opposite Pool:
                             "id": f"match-{uuid.uuid4().hex[:8]}",
                             "found_id": found_id,
                             "lost_id": lost_id,
-                            "confidence_score": score,
-                            "match_reason": str(m.get("match_reason") or "Semantic and location match."),
+                            "visual_score": v_s,
+                            "location_score": l_s,
+                            "time_score": t_s,
+                            "confidence_score": weighted,
+                            "match_rationale": str(m.get("match_rationale") or "Weighted multi-factor match."),
                             "status": "PENDING_VERIFICATION",
                             "created_at": datetime.now().isoformat(timespec="seconds"),
                         }
@@ -503,9 +590,10 @@ Opposite Pool:
         except Exception as exc:
             append_log(
                 logs,
-                agent="MATCHER AGENT",
+                agent="MATCHER",
                 action="FALLBACK_TRIGGERED",
-                message=f"Gemini matcher call failed ({type(exc).__name__}); using local attribute & proximity scorer.",
+                message=f"Gemini matcher failed ({type(exc).__name__}); using deterministic 55/25/20 rubric.",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
                 details={"error": str(exc)[:180]},
                 mode="MOCK",
             )
@@ -515,40 +603,46 @@ Opposite Pool:
         for item in active_pool:
             found_obj = new_item if report_type == "found" else item
             lost_obj = item if report_type == "found" else new_item
-            scored = _mock_score_pair(found_obj, lost_obj)
-            if scored["confidence_score"] >= 35:
+            scored = _mock_multifactor_score(found_obj, lost_obj)
+            if scored["confidence_score"] >= 55:
                 candidates.append(
                     {
                         "id": f"match-{uuid.uuid4().hex[:8]}",
                         "found_id": found_obj["id"],
                         "lost_id": lost_obj["id"],
+                        "visual_score": scored["visual_score"],
+                        "location_score": scored["location_score"],
+                        "time_score": scored["time_score"],
                         "confidence_score": scored["confidence_score"],
-                        "match_reason": scored["match_reason"],
+                        "match_rationale": scored["match_rationale"],
                         "status": "PENDING_VERIFICATION",
                         "created_at": datetime.now().isoformat(timespec="seconds"),
                     }
                 )
 
     candidates.sort(key=lambda x: x["confidence_score"], reverse=True)
-    top_candidates = candidates[:4]
+    top_candidates = candidates[:5]
+    latency_ms = int((time.perf_counter() - t0) * 1000)
 
     append_log(
         logs,
-        agent="MATCHER AGENT",
-        action="CANDIDATES_RANKED",
+        agent="MATCHER",
+        action="RANKED_CANDIDATES",
         message=(
-            f"Identified {len(top_candidates)} candidate match(es); top confidence: "
-            f"{top_candidates[0]['confidence_score']}%."
+            f"Scanned {len(active_pool)} item(s) → found {len(top_candidates)} match(es) ≥ 55% "
+            f"(top: {top_candidates[0]['confidence_score']}%)."
             if top_candidates
-            else "No candidates exceeded the 35% similarity threshold."
+            else f"Scanned {len(active_pool)} item(s) → no matches reached the 55% threshold."
         ),
+        latency_ms=latency_ms,
         details={
             "matches": [
                 {
-                    "found_id": c["found_id"],
-                    "lost_id": c["lost_id"],
+                    "id": c["id"],
                     "confidence_score": c["confidence_score"],
-                    "match_reason": c["match_reason"],
+                    "visual": c["visual_score"],
+                    "location": c["location_score"],
+                    "time": c["time_score"],
                 }
                 for c in top_candidates
             ]
@@ -559,107 +653,93 @@ Opposite Pool:
 
 
 # ---------------------------------------------------------------------------
-# 3. Verification Detective Agent
+# Agent 3: Verification Detective Agent
 # ---------------------------------------------------------------------------
 
 def _mock_generate_questions(found_item: Dict[str, Any]) -> List[str]:
     ext = found_item.get("extracted", {})
-    hidden = ext.get("hidden_detail", "")
-    lower = hidden.lower()
+    anchors = ext.get("private_verification_anchors") or []
+    joined = " ".join(anchors).lower()
     item_name = ext.get("item_name") or found_item.get("title", "this item")
 
-    q1 = f"What specific personal mark, sticker, pin, engraving, or label is on or inside your {item_name}?"
-    if any(w in lower for w in ("pocket", "zipper", "inside", "flap", "compartment")):
-        q1 = f"Can you describe any distinctive item, pin, sticker, or accessory tucked inside a pocket or inner compartment of this {item_name}?"
-    elif any(w in lower for w in ("engraved", "initials", "lid", "hinge")):
-        q1 = f"Is there any custom engraving, initials, or small decal on or inside the casing/lid of your {item_name}? If so, what does it show?"
-    elif any(w in lower for w in ("wallpaper", "lock", "screen")):
-        q1 = f"What appears on the lock-screen wallpaper or custom case/back of your {item_name}?"
-    elif any(w in lower for w in ("tape", "written", "handwritten", "cable", "tip")):
-        q1 = f"Is there any colored tape, handwritten label, or custom tag attached to your {item_name}? Describe its color or text."
+    q1 = f"What specific hidden sticker, pin, engraving, or personal mark distinguishes your {item_name}?"
+    if any(w in joined for w in ("pocket", "zipper", "inside", "flap", "compartment")):
+        q1 = f"What specific personal item, pin, or accessory is stored inside a zipper pocket or inner flap of your {item_name}?"
+    elif any(w in joined for w in ("engraved", "initials", "lid", "hinge")):
+        q1 = f"Are there any custom initials, engraving, or small decal on or inside the lid/hinge of your {item_name}?"
+    elif any(w in joined for w in ("wallpaper", "lock", "screen")):
+        q1 = f"What image appears on the lock-screen wallpaper or custom back case of your {item_name}?"
+    elif any(w in joined for w in ("issuer", "bank", "card")):
+        q1 = f"Which specific card issuer/bank or secondary card is tucked inside your {item_name}?"
 
-    q2 = f"Can you name a secondary unique detail (such as an attached accessory, color accent, adapter, carabiner, or handwritten text) that distinguishes your {item_name} from an identical model?"
+    q2 = f"Can you name a second distinguishing detail (such as an attached keychain, carabiner, tape label, or exact scratch location) on your {item_name}?"
     return [q1, q2]
 
 
-def _mock_evaluate_answers(
-    found_item: Dict[str, Any],
-    answers: List[str],
-) -> Dict[str, Any]:
-    hidden = found_item.get("extracted", {}).get("hidden_detail", "")
-    combined_answer = " ".join(answers).strip().lower()
+def _mock_grade_answers(found_item: Dict[str, Any], answers: List[str]) -> Dict[str, Any]:
+    anchors = found_item.get("extracted", {}).get("private_verification_anchors") or []
+    anchor_text = " ".join(anchors).lower()
+    combined = " ".join(answers).strip().lower()
 
-    if not combined_answer or len(combined_answer) < 4:
+    if not combined or len(combined) < 4:
         return {
-            "verified": False,
-            "confidence": 12,
-            "explanation": "Claimant provided empty or insufficient verification details. Ownership rejected.",
+            "is_verified": False,
+            "verification_score": 10,
+            "verdict_reason": "Empty or insufficient verification answers provided. Claim rejected.",
         }
 
-    negative_phrases = ("i don't know", "idk", "nothing", "none", "no sticker", "no idea", "normal", "standard")
-    if any(p in combined_answer for p in negative_phrases) and len(combined_answer) < 35:
+    negative_cues = ("don't know", "idk", "nothing", "none", "no idea", "normal", "standard", "guess")
+    if any(cue in combined for cue in negative_cues) and len(combined) < 35:
         return {
-            "verified": False,
-            "confidence": 18,
-            "explanation": "Claimant denied or could not recall any distinguishing hidden detail on record. Impostor/mismatch blocked.",
+            "is_verified": False,
+            "verification_score": 18,
+            "verdict_reason": "Claimant could not recall any sealed private verification anchor. Impostor blocked.",
         }
 
-    # Extract meaningful ground-truth keywords from hidden_detail
-    # Include short alphanumeric tokens like "a.r" or "42"
-    raw_tokens = re.findall(r"[a-z0-9]+", hidden.lower())
+    raw_tokens = re.findall(r"[a-z0-9]+", anchor_text)
     gt_tokens = {t for t in raw_tokens if t not in _STOPWORDS and (len(t) >= 3 or t.isdigit())}
-    # Capture two-letter initials like A.R. -> "a", "r", "ar"
-    initials = re.findall(r"\b([a-z])\.([a-z])\.?", hidden.lower())
-    for a, b in initials:
+    for a, b in re.findall(r"\b([a-z])\.([a-z])\.?", anchor_text):
         gt_tokens.add(f"{a}{b}")
         gt_tokens.add(f"{a}.{b}")
 
-    ans_clean = combined_answer.replace(".", "")
-    ans_tokens = set(re.findall(r"[a-z0-9]+", combined_answer))
+    ans_clean = combined.replace(".", "")
+    ans_tokens = set(re.findall(r"[a-z0-9]+", combined))
 
     hits = []
     for tok in gt_tokens:
         tok_clean = tok.replace(".", "")
-        if tok in combined_answer or tok_clean in ans_clean or tok_clean in ans_tokens:
+        if tok in combined or tok_clean in ans_clean or tok_clean in ans_tokens:
             hits.append(tok)
 
-    # Synonym boosts for realistic phrasing
     synonyms = {
         "sticker": ["decal", "vinyl", "label"],
-        "decal": ["sticker", "vinyl"],
-        "pin": ["badge", "enamel", "brooch"],
-        "engraved": ["engraving", "etched", "initials", "monogram"],
+        "pin": ["badge", "enamel"],
+        "engraved": ["engraving", "etched", "initials"],
         "initials": ["engraved", "letters", "monogram"],
         "carabiner": ["clip", "hook", "keychain"],
-        "adapter": ["dongle", "card", "microsd", "sd"],
-        "frog": ["amphibian", "toad"],
+        "adapter": ["dongle", "microsd", "sd", "card"],
+        "frog": ["toad", "amphibian"],
         "coffee": ["cafe", "espresso"],
         "tape": ["gaffer", "duct", "band"],
     }
-    for gt_tok in list(gt_tokens):
-        for syn in synonyms.get(gt_tok, []):
-            if syn in combined_answer and gt_tok not in hits:
-                hits.append(f"{gt_tok}~{syn}")
+    for tok in list(gt_tokens):
+        for syn in synonyms.get(tok, []):
+            if syn in combined and tok not in hits:
+                hits.append(f"{tok}~{syn}")
 
-    match_ratio = len(hits) / max(1, len(gt_tokens))
-    if len(hits) >= 2 or match_ratio >= 0.34:
-        conf = min(98, 76 + len(hits) * 6)
+    coverage = len(hits) / max(1, len(gt_tokens))
+    if len(hits) >= 2 or coverage >= 0.34:
+        score = min(98, 76 + len(hits) * 6)
         return {
-            "verified": True,
-            "confidence": conf,
-            "explanation": (
-                f"Claimant accurately identified distinguishing hidden detail(s) "
-                f"(matched concepts: {', '.join(sorted(hits)[:5])}). Ownership verified."
-            ),
+            "is_verified": True,
+            "verification_score": score,
+            "verdict_reason": f"Claimant accurately matched sealed verification anchors ({', '.join(sorted(hits)[:5])}). Ownership confirmed.",
         }
 
     return {
-        "verified": False,
-        "confidence": max(15, min(42, int(round(match_ratio * 100)))),
-        "explanation": (
-            "Claimant's answers did not match the sealed hidden detail recorded on the Found Item. "
-            "Claim blocked to protect true owner."
-        ),
+        "is_verified": False,
+        "verification_score": max(15, min(42, int(round(coverage * 100)))),
+        "verdict_reason": "Submitted answers contradicted or missed the Found Item's sealed private_verification_anchors. Claim rejected.",
     }
 
 
@@ -671,162 +751,146 @@ def detective_agent(
     answers: Optional[List[str]] = None,
     questions: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """
-    Two-stage Verification Detective Agent:
-    - If answers is None: generates 2 targeted ownership questions from hidden_detail without leaking the answer.
-    - If answers is provided: evaluates claimant's answers against ground-truth hidden_detail.
-    """
-    hidden_detail = found_item.get("extracted", {}).get("hidden_detail", "")
+    """Generates 2 blind verification questions or grades claimant answers."""
+    t0 = time.perf_counter()
+    anchors = found_item.get("extracted", {}).get("private_verification_anchors") or []
 
     if answers is None:
-        append_log(
-            logs,
-            agent="DETECTIVE AGENT",
-            action="INSPECTING_HIDDEN_DETAIL",
-            message=f"Inspecting sealed hidden_detail on Found Item '{found_item.get('title')}' to craft anti-impostor questions.",
-            details={
-                "match_id": match.get("id"),
-                "confidence_score": match.get("confidence_score"),
-                "found_id": found_item.get("id"),
-            },
-        )
-
-        generated_qs: Optional[List[str]] = None
+        qs: Optional[List[str]] = None
         mode_used = "MOCK"
         if _get_client() is not None:
             try:
                 prompt = f"""
-You are the Verification Detective Agent for "The Lost & Found Detective".
-Your job is to verify whether the claimant truly owns the Found Item below.
-Inspect the Ground-Truth Hidden Detail and generate EXACTLY 2 targeted ownership verification questions.
-CRITICAL RULE: NEVER reveal, hint at, or leak the hidden detail's answer inside your questions! Ask open-ended specific questions so only the real owner can answer accurately.
-
+You are Agent 3 (Verification Detective Agent) for "The Lost & Found Detective".
+Read the Found Item's private_verification_anchors and generate EXACTLY 2 sharp, unambiguous ownership verification questions.
+CRITICAL RULE: NEVER reveal, hint at, or leak any answer words from the anchors inside your questions!
 Found Item: {found_item.get('title')}
-Category: {found_item.get('extracted', {}).get('category')}
-Ground-Truth Hidden Detail (SECRET - DO NOT LEAK): {hidden_detail}
+Private Verification Anchors (SECRET): {json.dumps(anchors)}
 
 Return ONLY valid JSON:
 {{
-  "questions": [
-    "Question 1...",
-    "Question 2..."
-  ]
+  "questions": ["Question 1...", "Question 2..."]
 }}
 """.strip()
                 res = _call_gemini_json(prompt)
                 if res and isinstance(res.get("questions"), list) and len(res["questions"]) >= 2:
-                    generated_qs = [str(res["questions"][0]), str(res["questions"][1])]
+                    qs = [str(res["questions"][0]), str(res["questions"][1])]
                     mode_used = "GEMINI"
             except Exception as exc:
                 append_log(
                     logs,
-                    agent="DETECTIVE AGENT",
+                    agent="DETECTIVE",
                     action="FALLBACK_TRIGGERED",
-                    message=f"Gemini question generation failed ({type(exc).__name__}); using Detective question synthesizer.",
-                    details={"error": str(exc)[:180]},
+                    message=f"Gemini question synthesis failed ({type(exc).__name__}); using local challenge generator.",
+                    latency_ms=int((time.perf_counter() - t0) * 1000),
                     mode="MOCK",
                 )
 
-        if not generated_qs:
-            generated_qs = _mock_generate_questions(found_item)
+        if not qs:
+            qs = _mock_generate_questions(found_item)
             mode_used = "MOCK"
 
         append_log(
             logs,
-            agent="DETECTIVE AGENT",
-            action="CHALLENGE_GENERATED",
-            message="Generated 2 blind ownership verification questions (ground-truth detail sealed).",
-            details={"questions": generated_qs},
+            agent="DETECTIVE",
+            action="CHALLENGE_ISSUED",
+            message=f"Generated 2 blind ownership questions for '{found_item.get('title')}' (anchors sealed).",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            details={"match_id": match.get("id"), "questions": qs},
             mode=mode_used,
         )
-        return {"questions": generated_qs}
+        return {"questions": qs}
 
-    # Stage 2: Evaluate answers
-    append_log(
-        logs,
-        agent="DETECTIVE AGENT",
-        action="EVALUATING_ANSWERS",
-        message=f"Cross-checking claimant responses against ground-truth hidden_detail for '{found_item.get('title')}'.",
-        details={"questions": questions or [], "answers": answers},
-    )
-
+    # Stage 2: Semantic Rubric Grading
     verdict: Optional[Dict[str, Any]] = None
     mode_used = "MOCK"
     if _get_client() is not None:
         try:
             prompt = f"""
-You are the Verification Detective Agent evaluating a Lost & Found ownership claim.
-Compare the claimant's answers against the Ground-Truth Hidden Detail of the Found Item.
-Be fair to natural paraphrasing or partial accurate specifics from a real owner, but STRICTLY reject generic guesses, wrong details, or contradictions (impostors).
-
+You are Agent 3 (Verification Detective Agent) grading a Lost & Found ownership claim.
+Evaluate the claimant's answers against the Found Item's private_verification_anchors using semantic rubric grading:
+- Allow natural paraphrasing from a real owner.
+- STRICTLY reject guesses, vague replies, or conflicting details (impostors / wrong-item claims).
 Found Item: {found_item.get('title')}
-Ground-Truth Hidden Detail: {hidden_detail}
+Private Verification Anchors: {json.dumps(anchors)}
 Questions Asked: {json.dumps(questions or [])}
 Claimant Answers: {json.dumps(answers)}
 
 Return ONLY valid JSON:
 {{
-  "verified": true or false,
-  "confidence": integer 0-100,
-  "explanation": "clear 1-2 sentence detective verdict"
+  "is_verified": true or false,
+  "verification_score": integer 0-100,
+  "verdict_reason": "concise 1-2 sentence rubric explanation"
 }}
 """.strip()
             res = _call_gemini_json(prompt)
-            if res and "verified" in res:
+            if res and "is_verified" in res:
                 verdict = {
-                    "verified": bool(res.get("verified")),
-                    "confidence": int(max(0, min(100, int(res.get("confidence", 50))))),
-                    "explanation": str(res.get("explanation") or "Evaluation completed."),
+                    "is_verified": bool(res.get("is_verified")),
+                    "verification_score": int(max(0, min(100, int(float(res.get("verification_score", 50)))))),
+                    "verdict_reason": str(res.get("verdict_reason") or "Verification rubric completed."),
                 }
                 mode_used = "GEMINI"
         except Exception as exc:
             append_log(
                 logs,
-                agent="DETECTIVE AGENT",
+                agent="DETECTIVE",
                 action="FALLBACK_TRIGGERED",
-                message=f"Gemini evaluation failed ({type(exc).__name__}); running local semantic keyword verifier.",
-                details={"error": str(exc)[:180]},
+                message=f"Gemini grading failed ({type(exc).__name__}); using local semantic rubric.",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
                 mode="MOCK",
             )
 
     if not verdict:
-        verdict = _mock_evaluate_answers(found_item, answers)
+        verdict = _mock_grade_answers(found_item, answers)
         mode_used = "MOCK"
 
     append_log(
         logs,
-        agent="DETECTIVE AGENT",
-        action="OWNERSHIP_VERIFIED" if verdict["verified"] else "IMPOSTOR_BLOCKED",
+        agent="DETECTIVE",
+        action="VERIFIED" if verdict["is_verified"] else "CLAIM_REJECTED",
         message=(
-            f"VERIFIED ({verdict['confidence']}%): {verdict['explanation']}"
-            if verdict["verified"]
-            else f"VERIFICATION FAILED ({verdict['confidence']}%): {verdict['explanation']}"
+            f"PASS ({verdict['verification_score']}%): {verdict['verdict_reason']}"
+            if verdict["is_verified"]
+            else f"REJECTED ({verdict['verification_score']}%): {verdict['verdict_reason']}"
         ),
-        details={
-            "verified": verdict["verified"],
-            "confidence": verdict["confidence"],
-            "ground_truth_checked": hidden_detail,
-        },
+        latency_ms=int((time.perf_counter() - t0) * 1000),
+        details=verdict,
         mode=mode_used,
     )
     return verdict
 
 
 # ---------------------------------------------------------------------------
-# 4. Recovery Coordinator Agent
+# Agent 4: Recovery Coordinator Agent
 # ---------------------------------------------------------------------------
 
-def _resolve_pickup_desk(found_location: str) -> str:
-    loc = found_location.lower()
+def _mask_contact(contact: str) -> str:
+    c = (contact or "").strip()
+    if "@" in c:
+        local, domain = c.split("@", 1)
+        masked_local = local[:2] + "***" if len(local) > 2 else local[0] + "***"
+        return f"{masked_local}@{domain}"
+    if len(c) > 4:
+        return c[:2] + "***" + c[-2:]
+    return "Verified Campus User"
+
+
+def _pickup_desk_for(location: str) -> str:
+    loc = location.lower()
     if "library" in loc:
-        return "Main Library — 1st Floor Circulation & Lost-and-Found Desk"
+        return "Main Library — 1st Floor Circulation & Lost/Found Desk"
     if "cafeteria" in loc or "union" in loc:
-        return "Student Union — Ground Floor Security Kiosk"
+        return "Cafeteria — Student Union Security Kiosk"
+    if "tech" in loc or "lab" in loc or "eng" in loc:
+        return "Tech Block — Ground Floor Reception & Security Locker"
     if "auditorium" in loc:
-        return "Main Auditorium — Box Office & Concierge Counter"
-    if "lab" in loc or "engineering" in loc:
-        return "Engineering Hall — Room 101 Security Locker"
-    return f"Central Campus Safety Office (near {found_location})"
+        return "Auditorium — Box Office Concierge Counter"
+    if "sports" in loc:
+        return "Sports Complex — Front Equipment & Safety Desk"
+    if "gate" in loc:
+        return "Main Gate — Campus Security Booth A"
+    return f"Central Campus Lost & Found Hub (near {location})"
 
 
 def coordinator_agent(
@@ -835,63 +899,74 @@ def coordinator_agent(
     match: Dict[str, Any],
     logs: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Marks recovery complete, issues LFD-XXXX handoff code, and crafts pickup notification."""
-    handoff_code = f"LFD-{random.randint(1000, 9999)}"
-    pickup_location = _resolve_pickup_desk(found_item.get("location", "Campus Hub"))
+    """Marks both records RECOVERED, issues DET-XXXX PIN, and dispatches Email/SMS preview."""
+    t0 = time.perf_counter()
+    handoff_pin = f"DET-{random.randint(1000, 9999)}"
+    pickup_desk = _pickup_desk_for(
+        found_item.get("extracted", {}).get("normalized_location") or found_item.get("location", "Campus")
+    )
+    finder_masked = _mask_contact(found_item.get("contact", ""))
+    owner_masked = _mask_contact(lost_report.get("contact", ""))
+    issued_at = datetime.now().isoformat(timespec="seconds")
 
     mode_used = "MOCK"
-    notification_message = None
+    email_preview = None
+    sms_preview = None
 
     if _get_client() is not None:
         try:
             prompt = f"""
-You are the Recovery Coordinator Agent for "The Lost & Found Detective".
-Ownership has been verified! Write a concise, friendly simulated instant notification message (3-4 sentences) for the owner confirming recovery, stating the Pickup Handoff Code ({handoff_code}), the pickup location ({pickup_location}), and reminding them to bring a student/photo ID.
+You are Agent 4 (Recovery Coordinator Agent) for "The Lost & Found Detective".
+Ownership has been verified! Write two concise notification previews:
+1. "email_preview": 2-3 sentence pickup email mentioning Handoff PIN {handoff_pin}, pickup desk ({pickup_desk}), and bringing a Campus ID.
+2. "sms_preview": 1 short SMS (<150 chars) with PIN {handoff_pin} and desk name.
 Return ONLY valid JSON:
 {{
-  "notification_message": "string"
+  "email_preview": "string",
+  "sms_preview": "string"
 }}
 Item: {found_item.get('title')}
-Claimant Contact: {lost_report.get('contact')}
-Finder Contact: {found_item.get('contact')}
 """.strip()
             res = _call_gemini_json(prompt)
-            if res and res.get("notification_message"):
-                notification_message = str(res["notification_message"])
+            if res and res.get("email_preview") and res.get("sms_preview"):
+                email_preview = str(res["email_preview"])
+                sms_preview = str(res["sms_preview"])
                 mode_used = "GEMINI"
         except Exception:
-            notification_message = None
+            email_preview = None
 
-    if not notification_message:
-        notification_message = (
-            f"Good news {lost_report.get('contact', 'Owner')}! Your '{found_item.get('title')}' "
-            f"has been verified and cleared for pickup at {pickup_location}. "
-            f"Present Pickup Handoff Code {handoff_code} and your Campus ID within 48 hours. "
-            f"(Finder {found_item.get('contact', 'Campus Staff')} has been notified of successful return.)"
+    if not email_preview or not sms_preview:
+        email_preview = (
+            f"Subject: [Verified] Your '{found_item.get('title')}' is ready for pickup! "
+            f"Present Handoff PIN {handoff_pin} and your Campus ID at {pickup_desk}. "
+            f"Finder contact ({finder_masked}) has been notified."
         )
+        sms_preview = f"[Lost&Found Detective] Verified! Pickup '{found_item.get('title')}' at {pickup_desk}. PIN: {handoff_pin}"
         mode_used = "MOCK"
 
-    # Mutate records to RECOVERED state
+    handoff_pass = {
+        "status": "RECOVERED",
+        "handoff_pin": handoff_pin,
+        "pickup_desk": pickup_desk,
+        "finder_contact_masked": finder_masked,
+        "owner_contact_masked": owner_masked,
+        "issued_at": issued_at,
+        "email_preview": email_preview,
+        "sms_preview": sms_preview,
+    }
+
     found_item["status"] = "RECOVERED"
     lost_report["status"] = "RECOVERED"
     match["status"] = "RECOVERED"
-    match["handoff_code"] = handoff_code
-    match["pickup_location"] = pickup_location
-    match["notification_message"] = notification_message
-
-    result = {
-        "status": "RECOVERED",
-        "handoff_code": handoff_code,
-        "pickup_location": pickup_location,
-        "notification_message": notification_message,
-    }
+    match["handoff_pass"] = handoff_pass
 
     append_log(
         logs,
-        agent="COORDINATOR AGENT",
-        action="RECOVERY_COORDINATED",
-        message=f"Marked '{found_item.get('title')}' as RECOVERED and issued handoff code {handoff_code}.",
-        details=result,
+        agent="COORDINATOR",
+        action="HANDOFF_ISSUED",
+        message=f"Marked '{found_item.get('title')}' RECOVERED · PIN {handoff_pin} · Dispatched Email & SMS alerts.",
+        latency_ms=int((time.perf_counter() - t0) * 1000),
+        details={"handoff_pin": handoff_pin, "pickup_desk": pickup_desk},
         mode=mode_used,
     )
-    return result
+    return handoff_pass
