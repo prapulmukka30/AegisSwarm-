@@ -69,9 +69,6 @@
             <h1 class="text-lg sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-cyan-300 via-white to-fuchsia-300 bg-clip-text text-transparent">
               PS 01: The Lost &amp; Found Detective
             </h1>
-            <span id="ai-mode-badge" class="px-2.5 py-0.5 text-xs font-mono font-bold rounded-full border bg-amber-500/20 text-amber-200 border-amber-400/50">
-              LOADING...
-            </span>
           </div>
           <p class="text-xs sm:text-[13px] text-slate-300">
             55% Visual · 25% Location · 20% Temporal Rubric ·
@@ -758,14 +755,6 @@
     }
 
     function renderHeaderStats() {
-      const badge = document.getElementById('ai-mode-badge');
-      if (appState.ai_mode === 'GEMINI') {
-        badge.textContent = `GEMINI LIVE · ${appState.model}`;
-        badge.className = 'px-2.5 py-0.5 text-xs font-mono font-bold rounded-full border bg-emerald-500/20 text-emerald-200 border-emerald-400/50';
-      } else {
-        badge.textContent = 'DEMO MOCK MODE (NO KEY)';
-        badge.className = 'px-2.5 py-0.5 text-xs font-mono font-bold rounded-full border bg-amber-500/20 text-amber-200 border-amber-400/50';
-      }
       const found = (appState.found_items || []).length;
       const lost = (appState.lost_reports || []).length;
       const matches = (appState.matches || []).length;
