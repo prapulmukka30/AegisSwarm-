@@ -39,6 +39,7 @@ PRESET_CITIES: Dict[str, Dict[str, Any]] = {
 
 # Active runtime state (all infrastructure & memory persisted in ChromaDB)
 RUNTIME: Dict[str, Any] = {
+    "city_key": "hyderabad",
     "city": PRESET_CITIES["hyderabad"],
     "weather": {},
     "global_disasters": [],
@@ -50,9 +51,22 @@ RUNTIME: Dict[str, Any] = {
     "latest_sitrep": "Initializing live geospatial feeds...",
 }
 
+_INIT_LOCK = asyncio.Lock()
+
+
+async def ensure_initialized() -> None:
+    counts = db_chroma.get_collection_counts()
+    if counts["suppliers"] > 0 and counts["shelters"] > 0 and RUNTIME.get("weather"):
+        return
+    async with _INIT_LOCK:
+        counts = db_chroma.get_collection_counts()
+        if counts["suppliers"] == 0 or counts["shelters"] == 0 or not RUNTIME.get("weather"):
+            await initialize_region(RUNTIME.get("city_key", "hyderabad"), force_overpass=False)
+
 
 async def initialize_region(city_key: str = "hyderabad", force_overpass: bool = False) -> None:
     city = PRESET_CITIES.get(city_key.lower(), PRESET_CITIES["hyderabad"])
+    RUNTIME["city_key"] = city_key.lower() if city_key.lower() in PRESET_CITIES else "hyderabad"
     RUNTIME["city"] = city
     RUNTIME["local_hazards"] = []
     RUNTIME["vehicles"] = []
@@ -192,7 +206,8 @@ def health() -> Dict[str, Any]:
 
 
 @app.get("/api/state")
-def get_state() -> Dict[str, Any]:
+async def get_state() -> Dict[str, Any]:
+    await ensure_initialized()
     return _build_state_payload()
 
 
@@ -217,6 +232,7 @@ class HazardClickPayload(BaseModel):
 
 @app.post("/api/hazards/place")
 async def place_hazard(payload: HazardClickPayload) -> Dict[str, Any]:
+    await ensure_initialized()
     res = await sentinel_inject_map_hazard(
         RUNTIME, lat=payload.lat, lng=payload.lng, radius_m=payload.radius_m, title=payload.title
     )
@@ -247,6 +263,7 @@ class OrderPayload(BaseModel):
 async def create_order(payload: OrderPayload) -> Dict[str, Any]:
     if payload.quantity <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be positive")
+    await ensure_initialized()
     try:
         manifest = await dispatch_real_mission(
             RUNTIME,

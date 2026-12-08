@@ -123,18 +123,15 @@ async def fetch_overpass_infrastructure(lat: float, lng: float) -> Tuple[List[Di
     # ~0.065 deg bounding box (~7km radius)
     south, west, north, east = lat - 0.065, lng - 0.065, lat + 0.065, lng + 0.065
     query = f"""
-    [out:json][timeout:18];
+    [out:json][timeout:8];
     (
       node["amenity"~"hospital|fire_station"]({south},{west},{north},{east});
       way["amenity"~"hospital|fire_station"]({south},{west},{north},{east});
-      node["building"="warehouse"]({south},{west},{north},{east});
-      way["building"="warehouse"]({south},{west},{north},{east});
       node["leisure"="stadium"]({south},{west},{north},{east});
       way["leisure"="stadium"]({south},{west},{north},{east});
       node["amenity"~"community_centre|college"]({south},{west},{north},{east});
-      way["amenity"~"community_centre|college"]({south},{west},{north},{east});
     );
-    out center 60;
+    out center 30;
     """.strip()
 
     headers = {
@@ -146,18 +143,17 @@ async def fetch_overpass_infrastructure(lat: float, lng: float) -> Tuple[List[Di
         "https://overpass.kumi.systems/api/interpreter",
     ]
     elements: List[Dict[str, Any]] = []
-    async with httpx.AsyncClient(timeout=25.0, headers=headers) as client:
-        for ep in endpoints:
-            try:
-                resp = await client.post(ep, data={"data": query})
-                if resp.status_code == 200 and resp.text.lstrip().startswith("{"):
-                    elements = resp.json().get("elements", [])
-                    if elements:
-                        break
-            except Exception:
-                continue
+    async with httpx.AsyncClient(timeout=6.0, headers=headers) as client:
+        # Query Overpass mirrors concurrently
+        ov_tasks = [client.post(ep, data={"data": query}) for ep in endpoints]
+        ov_results = await asyncio.gather(*ov_tasks, return_exceptions=True)
+        for resp in ov_results:
+            if isinstance(resp, httpx.Response) and resp.status_code == 200 and resp.text.lstrip().startswith("{"):
+                elements = resp.json().get("elements", [])
+                if elements:
+                    break
 
-        # Fallback to real OpenStreetMap Nominatim search if Overpass is rate-limited
+        # Concurrent OpenStreetMap Nominatim search if Overpass is rate-limited
         if not elements:
             viewbox = f"{west},{north},{east},{south}"
             nom_queries = [
@@ -166,30 +162,35 @@ async def fetch_overpass_infrastructure(lat: float, lng: float) -> Tuple[List[Di
                 ("stadium", "stadium"),
                 ("college", "college"),
             ]
-            for q_word, tag_val in nom_queries:
-                try:
-                    nr = await client.get(
-                        "https://nominatim.openstreetmap.org/search",
-                        params={"q": q_word, "format": "json", "bounded": 1, "viewbox": viewbox, "limit": 5},
-                    )
-                    if nr.status_code == 200:
-                        for idx, item in enumerate(nr.json()):
-                            tags = {}
-                            if tag_val in ("hospital", "fire_station", "college"):
-                                tags["amenity"] = tag_val
-                            else:
-                                tags["leisure"] = tag_val
-                            tags["name"] = (item.get("display_name") or "").split(",")[0].strip()
-                            elements.append(
-                                {
-                                    "id": item.get("osm_id") or f"{tag_val}-{idx}",
-                                    "lat": float(item["lat"]),
-                                    "lon": float(item["lon"]),
-                                    "tags": tags,
-                                }
-                            )
-                except Exception:
-                    continue
+
+            async def _nom(q_word: str, tag_val: str):
+                nr = await client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"q": q_word, "format": "json", "bounded": 1, "viewbox": viewbox, "limit": 5},
+                )
+                found = []
+                if nr.status_code == 200:
+                    for idx, item in enumerate(nr.json()):
+                        tags = {}
+                        if tag_val in ("hospital", "fire_station", "college"):
+                            tags["amenity"] = tag_val
+                        else:
+                            tags["leisure"] = tag_val
+                        tags["name"] = (item.get("display_name") or "").split(",")[0].strip()
+                        found.append(
+                            {
+                                "id": item.get("osm_id") or f"{tag_val}-{idx}",
+                                "lat": float(item["lat"]),
+                                "lon": float(item["lon"]),
+                                "tags": tags,
+                            }
+                        )
+                return found
+
+            nom_res = await asyncio.gather(*[_nom(q, t) for q, t in nom_queries], return_exceptions=True)
+            for chunk in nom_res:
+                if isinstance(chunk, list):
+                    elements.extend(chunk)
 
     suppliers: List[Dict[str, Any]] = []
     shelters: List[Dict[str, Any]] = []
