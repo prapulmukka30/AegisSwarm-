@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict
 
@@ -22,7 +23,7 @@ from swarm_agents import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-WORLD_FILE = BASE_DIR / "world_state.json"
+WORLD_FILE = Path("/tmp/world_state.json") if os.getenv("VERCEL") else (BASE_DIR / "world_state.json")
 STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
