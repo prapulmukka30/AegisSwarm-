@@ -1,17 +1,16 @@
-# The Lost & Found Detective
+# PS 02: Autonomous Emergency Response & Supply Chain Logistics Swarm
 
-An AI-powered **4-Agent Campus Lost & Found Platform** built with **FastAPI**, **Tailwind CSS**, and **Google Gemini** (with automatic local Demo/Mock fallback when no API key is configured).
+A zero-config multi-agent emergency logistics command center built with **FastAPI**, **Tailwind CSS**, and **Leaflet.js**, featuring deterministic weighted Dijkstra rerouting and real-time swarm telemetry.
 
-## 4-Agent Architecture (`agents.py`)
-1. **Intake & Vision Agent (`vision_agent`)**: Extracts structured attributes (`category`, `item_name`, `primary_color`, `brand`, `visible_marks`, `hidden_detail`, `summary`) from uploaded photos and descriptions.
-2. **Matcher Agent (`matcher_agent`)**: Compares new Lost or Found submissions against active items in the opposite pool using semantic, visual, and campus location proximity scoring (`0–100%`) without exposing sealed `hidden_detail` fields.
-3. **Verification Detective Agent (`detective_agent`)**: Generates 2 blind ownership verification questions from the Found item's sealed `hidden_detail` and evaluates claimant answers to approve legitimate owners or block impostors.
-4. **Recovery Coordinator Agent (`coordinator_agent`)**: Automatically triggers on verified ownership to mark the item `RECOVERED`, issue an `LFD-XXXX` Pickup Handoff Code, and generate pickup instructions.
+## 4-Agent Swarm Architecture (`swarm_agents.py`)
+1. **Hazard & Telemetry Monitor (`hazard_agent`)**: Monitors disaster polygons, marks affected road edges `BLOCKED`, emits `HAZARD_ALERT`, and triggers mid-transit reroutes.
+2. **Regional Inventory & Supplier (`inventory_agent`)**: Matches relief camp deficits (`Medical Kits`, `Clean Water (L)`, `Food Rations`, `Power Generators`) to the nearest reachable warehouse and reserves stock.
+3. **Safe-Route Pathfinder (`routing_agent`)**: Weighted Dijkstra shortest-path solver avoiding `BLOCKED` edges and comparing `Original ETA` vs. `Safe Rerouted ETA`.
+4. **Fleet Dispatch & Recovery Coordinator (`dispatch_agent`)**: Assigns trucks, steps live coordinates, and issues Relief Dispatch Manifests.
 
 ## Quick Start
 ```bash
 pip install -r requirements.txt
-# Optional: copy .env.example to .env and add GEMINI_API_KEY
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-Open **http://127.0.0.1:8000** in your browser. On first boot, `data.json` and 6 seeded campus items (including a deliberate near-miss black backpack pair) are created automatically.
+Open **http://127.0.0.1:8000** in your browser. `world_state.json` is auto-initialized on startup.

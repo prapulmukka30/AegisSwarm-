@@ -1,6 +1,4 @@
 .env
 __pycache__/
 *.pyc
-data.json
-store.json
-uploads/upload_*
+world_state.json
